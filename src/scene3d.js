@@ -3097,10 +3097,19 @@ export class BattleScene3D {
       this._smartFocus = null;
       this._smartScanAt = 0;
       this._smartNextFocusAt = this.time + SMART_SHOT_REST;
-      if (this.presetName === 'smart' && this.presetLerpActive) {
-        this.targetCamPos.copy(CAMERA_PRESETS.smart.pos);
-        this.targetLookAt.copy(CAMERA_PRESETS.smart.target);
-      }
+      const overview = CAMERA_PRESETS.overview;
+      this.camera.position.copy(overview.pos);
+      this.controls.target.copy(overview.target);
+      this.controls.update();
+      this.targetCamPos.copy(overview.pos);
+      this.targetLookAt.copy(overview.target);
+      this._smartOrbitPosition.set(
+        Math.atan2(overview.pos.x, overview.pos.z),
+        overview.pos.y,
+        Math.hypot(overview.pos.x, overview.pos.z),
+      );
+      this._smartOrbitVelocity.set(0, 0, 0);
+      this._smartLookVelocity.set(0, 0, 0);
     }
     this.lastRoundGeneration = sim.roundGeneration;
     this.lastRoundNumber = sim.currentRound;
