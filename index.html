@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PixelWar 像素攻城" />
+  <meta name="application-name" content="PixelWar 像素攻城" />
+  <meta name="description" content="PixelWar 像素攻城 · 3D 方块世界中世纪城堡攻防对战游戏" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
+  <title>PixelWar 像素攻城</title>
+  <!-- Update this release version together with APP_VERSION in sw.js. -->
+  <link rel="stylesheet" href="./src/styles.css?v=202612231350" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./assets/vendor/three/three.module.min.js",
+        "three/addons/": "./assets/vendor/three/addons/",
+        "./src/audio.js": "./src/audio.js?v=202612231350",
+        "./src/constants.js": "./src/constants.js?v=202612231350",
+        "./src/icons.js": "./src/icons.js?v=202612231350",
+        "./src/main.js": "./src/main.js?v=202612231350",
+        "./src/models3d.js": "./src/models3d.js?v=202612231350",
+        "./src/scene3d.js": "./src/scene3d.js?v=202612231350",
+        "./src/simulation.js": "./src/simulation.js?v=202612231350",
+        "./src/ui.js": "./src/ui.js?v=202612231350",
+        "./src/vfx3d.js": "./src/vfx3d.js?v=202612231350"
+      }
+    }
+  </script>
+  <link rel="modulepreload" href="./assets/vendor/three/three.module.min.js" />
+  <link rel="modulepreload" href="./src/main.js?v=202612231350" />
+  <link rel="modulepreload" href="./src/scene3d.js?v=202612231350" />
+  <link rel="modulepreload" href="./src/models3d.js?v=202612231350" />
+  <link rel="modulepreload" href="./src/vfx3d.js?v=202612231350" />
+  <link rel="modulepreload" href="./src/simulation.js?v=202612231350" />
+  <link rel="modulepreload" href="./src/ui.js?v=202612231350" />
+  <link rel="modulepreload" href="./src/constants.js?v=202612231350" />
+  <link rel="modulepreload" href="./src/audio.js?v=202612231350" />
+  <link rel="modulepreload" href="./src/icons.js?v=202612231350" />
+</head>
+<body>
+  <div id="canvas-container" aria-label="PixelWar 像素攻城 · 3D 方块世界战场"></div>
+  <div id="hud-root"></div>
+  <script type="module">import './src/main.js';</script>
+</body>
+</html>

@@ -1,0 +1,494 @@
+export const GAME_WIDTH = 400;
+// Preserve save coordinates and ballistic calculations on the original grid.
+export const FIELD_COLUMNS = 100;
+export const TERRAIN_PROFILES = [
+  ['rolling', '起伏原野'], ['valley', '夹谷'], ['hills', '中央丘陵'],
+  ['steps', '断阶'], ['slope', '长斜坡'], ['terraces', '岩石梯田'],
+  ['basin', '双洼盆地'], ['dunes', '风蚀沙脊'], ['snowfield', '雪原鞍部'],
+  ['canyon', '裂谷'], ['twin_peaks', '双峰'], ['plateau', '高地台原'],
+  ['moat', '护城河谷'], ['sawtooth', '锯齿山脊'], ['arch', '拱桥坡'],
+  ['crater', '陨石坑'], ['stairway', '单向阶梯'], ['island', '孤岛高台'],
+];
+export const AIRDROP_RADIUS = 32;
+export const AIRDROP_DESCENT = 4;
+export const FOREST_SIGN_FLIGHT_TIME = 2.4;
+export const DIFFICULTY_OPTIONS = [['easy', '休闲'], ['normal', '普通'], ['hard', '困难'], ['hell', '地狱']];
+export const ROAD_STRETCH = FIELD_COLUMNS / (GAME_WIDTH * 0.2);
+export const TOP_Y = 24;
+export const BOTTOM_Y = 282;
+export const TEAM_SIZE = 35;
+export const CASTLE_MAX_HP = 300;
+export const CASTLE_HEIGHT = 78;
+export const CASTLE_HALF_WIDTH = 21;
+
+export const GRAVITY = 175.0;
+export const MIN_SHOT_SPEED = 160.0;
+export const MAX_SHOT_SPEED = 400.0;
+export const WIND_ACCELERATION = 45.0;
+
+export const MAX_ARROWS = 256;
+export const MAX_CROWD_STONES = 48;
+export const MAX_STUCK_ARROWS = 24;
+export const MAX_PARTICLES = 40;
+export const MAX_POPUPS = 10;
+export const MAX_BLASTS = 6;
+export const WIND_STREAK_COUNT = 5;
+export const RAIN_COUNT = 24;
+
+export const INITIAL_POOL = 80; // 20 population, expressed in quarter-points
+export const POOL_CAP = 140;
+export const POOL_REGEN_RATE = 2.8;
+export const EMERGENCY_THRESHOLD = 10;
+export const FEVER_TIME = 120.0;
+export const RECRUIT_QUEUE_SIZE = 6;
+export const MIN_POPULATION = 15;
+export const MAX_SIMULTANEOUS_TRAINING = 3;
+export const DEPLOYMENT_INTERVAL = 0.55;
+export const CASTLE_GUARD_COUNT = 2;
+
+export const BOW_MIN_RANGE = 20.0;
+export const BOW_STANDOFF_RANGE = 50.0;
+export const WALL_ARCHER_RANGE = 125.0 * 1.2;
+export const WALL_ARCHER_INTERVAL = 0.8;
+export const WALL_ARCHER_DAMAGE = 5;
+
+export const DRAGON_AIR_DAMAGE = 18;
+export const DRAGON_AIR_RANGE = 20.0;
+export const DRAGON_BREATH_RADIUS = 34.0;
+export const DRAGON_WIND_SPEED_FACTOR = 0.35;
+export const DRAGON_RAIN_DAMAGE_PERCENT = 75;
+export const DRAGON_STORM_DAMAGE_PERCENT = 60;
+
+export const MAGE_SUPPORT_RANGE = 68.0;
+export const MAGE_WARD_RANGE = 76.0;
+export const ENHANCED_WARD_RANGE = 100.0;
+export const THUNDER_RANGE = 140.0;
+export const THUNDER_RADIUS = 20.0;
+export const THUNDER_DAMAGE = 10;
+export const THUNDER_MAX_TARGETS = 4;
+
+export const Role = Object.freeze({
+  Shield: 0,
+  Cavalry: 1,
+  Bow: 2,
+  Mage: 3,
+  DragonRider: 4,
+});
+
+export const ROLE_COUNT = 5;
+
+export const ROLE_META = Object.freeze([
+  Object.freeze({
+    id: Role.Shield,
+    key: 'Shield',
+    symbol: 'S',
+    nameZh: '盾',
+    nameEn: 'Shield',
+    color: '#4ea8de',
+    hp: 90,
+    damage: 6,
+    attackInterval: 1.2,
+    moveSpeed: 16.0,
+    range: 12.0,
+    trainingTime: 3.0,
+    populationCost: 4,
+  }),
+  Object.freeze({
+    id: Role.Cavalry,
+    key: 'Cavalry',
+    symbol: 'C',
+    nameZh: '骑',
+    nameEn: 'Cavalry',
+    color: '#f4a261',
+    hp: 85,
+    damage: 14,
+    attackInterval: 0.9,
+    moveSpeed: 60.0,
+    range: 16.0,
+    trainingTime: 5.0,
+    populationCost: 6,
+  }),
+  Object.freeze({
+    id: Role.Bow,
+    key: 'Bow',
+    symbol: 'B',
+    nameZh: '弓',
+    nameEn: 'Bow',
+    color: '#52b788',
+    hp: 45,
+    damage: 6,
+    attackInterval: 0.5,
+    moveSpeed: 12.0,
+    range: 125.0,
+    trainingTime: 3.5,
+    populationCost: 4,
+  }),
+  Object.freeze({
+    id: Role.Mage,
+    key: 'Mage',
+    symbol: 'M',
+    nameZh: '魔',
+    nameEn: 'Mage',
+    color: '#9b5de5',
+    hp: 55,
+    damage: 12,
+    attackInterval: 1.6,
+    moveSpeed: 9.0,
+    range: 65.0,
+    trainingTime: 6.0,
+    populationCost: 6,
+  }),
+  Object.freeze({
+    id: Role.DragonRider,
+    key: 'DragonRider',
+    symbol: 'D',
+    nameZh: '龙',
+    nameEn: 'Dragon Rider',
+    color: '#e63946',
+    hp: 140,
+    damage: 24,
+    attackInterval: 1.2,
+    moveSpeed: 24.0,
+    range: 110.0,
+    trainingTime: 12.0,
+    populationCost: 12,
+  }),
+]);
+
+export const Doctrine = Object.freeze({
+  Guard: 0,
+  Volley: 1,
+  Dragon: 2,
+  Rush: 3,
+  Count: 4,
+});
+
+export const DOCTRINE_META = Object.freeze([
+  Object.freeze({ id: Doctrine.Guard, key: 'Guard', nameZh: '重装', nameEn: 'Guard' }),
+  Object.freeze({ id: Doctrine.Volley, key: 'Volley', nameZh: '箭雨', nameEn: 'Volley' }),
+  Object.freeze({ id: Doctrine.Dragon, key: 'Dragon', nameZh: '制空', nameEn: 'Dragon' }),
+  Object.freeze({ id: Doctrine.Rush, key: 'Rush', nameZh: '快攻', nameEn: 'Rush' }),
+]);
+
+export const Posture = Object.freeze({
+  Attack: 0,
+  Guard: 1,
+  Retreat: 2,
+});
+
+export const POSTURE_META = Object.freeze([
+  Object.freeze({ id: Posture.Attack, key: 'Attack', nameZh: '进攻', nameEn: 'Attack' }),
+  Object.freeze({ id: Posture.Guard, key: 'Guard', nameZh: '防御', nameEn: 'Guard' }),
+  Object.freeze({ id: Posture.Retreat, key: 'Retreat', nameZh: '撤退', nameEn: 'Retreat' }),
+]);
+
+export const FlightPhase = Object.freeze({
+  Cruise: 0,
+  Dive: 1,
+  Breath: 2,
+  Climb: 3,
+  GrabDive: 4,
+  GrabCarry: 5,
+});
+
+export const FRONT_STANDS = Object.freeze({ x: 23, z: 18.8, firstStep: 0.8, nominalGroundY: 5.5 });
+
+export const RunState = Object.freeze({
+  Fighting: 0,
+  RoundWin: 1,
+  GameOver: 2,
+  Draw: 3,
+});
+
+export const ArrowKind = Object.freeze({
+  Normal: 0,
+  Fire: 1,
+  Boulder: 2,
+  Ice: 3,
+  Poison: 4,
+});
+
+export const MagicElement = Object.freeze({
+  Fire: 0,
+  Poison: 1,
+  Ice: 2,
+  Earth: 3,
+  Wind: 4,
+});
+
+export const MAGIC_ELEMENT_COUNT = 5;
+
+export const MAGIC_ELEMENT_META = Object.freeze([
+  Object.freeze({
+    id: MagicElement.Fire,
+    key: 'Fire',
+    nameZh: '火魔法',
+    shortZh: '火',
+    effectZh: '+攻击',
+    color: '#f97316',
+    hex: 0xf97316,
+  }),
+  Object.freeze({
+    id: MagicElement.Poison,
+    key: 'Poison',
+    nameZh: '毒魔法',
+    shortZh: '毒',
+    effectZh: '持续伤害',
+    color: '#22c55e',
+    hex: 0x22c55e,
+  }),
+  Object.freeze({
+    id: MagicElement.Ice,
+    key: 'Ice',
+    nameZh: '冰魔法',
+    shortZh: '冰',
+    effectZh: '冻结',
+    color: '#38bdf8',
+    hex: 0x38bdf8,
+  }),
+  Object.freeze({
+    id: MagicElement.Earth,
+    key: 'Earth',
+    nameZh: '土魔法',
+    shortZh: '土',
+    effectZh: '掩体墙',
+    color: '#d97706',
+    hex: 0xd97706,
+  }),
+  Object.freeze({
+    id: MagicElement.Wind,
+    key: 'Wind',
+    nameZh: '风魔法',
+    shortZh: '风',
+    effectZh: '击退',
+    color: '#14b8a6',
+    hex: 0x14b8a6,
+  }),
+]);
+
+export const WeatherKind = Object.freeze({
+  Clear: 0,
+  Rain: 1,
+  Storm: 2,
+  MeteorShower: 3,
+  Snow: 4,
+  Fog: 5,
+  Tornado: 6,
+});
+
+export const WEATHER_COUNT = 7;
+
+export const SNOW_ATTACK_RATE_MULT = 0.65;
+export const FOG_MOVE_SPEED_MULT = 0.60;
+export const MAX_METEORS = 8;
+export const METEOR_EXPLOSION_RADIUS = 22.0;
+export const METEOR_DAMAGE = 26;
+export const MAX_TORNADOES = 3;
+export const TORNADO_RADIUS = 22.0;
+export const TORNADO_DPS_TICK = 0.45;
+export const TORNADO_TICK_DAMAGE = 9;
+
+export const Strategy = Object.freeze({
+  StrongBow: 0,
+  FireArrow: 1,
+  IronWall: 2,
+  IronCavalry: 3,
+  HolyHeal: 4,
+  MagicShield: 5,
+  DragonRage: 6,
+  AirControl: 7,
+  Recruit: 8,
+  Fortify: 9,
+  Recover: 10,
+  AllAttack: 11,
+  Hurricane: 12,
+  ArrowRain: 13,
+  Thunder: 14,
+  IceArrow: 15,
+  PoisonArrow: 16,
+  SummonTroll: 17,
+  Count: 18,
+});
+
+export const STRATEGY_COUNT = 18;
+
+export const STRATEGY_META = Object.freeze([
+  Object.freeze({
+    id: Strategy.StrongBow,
+    key: 'StrongBow',
+    nameZh: '强弩',
+    nameEn: 'Strong Bow',
+    cost: 25,
+    duration: 8,
+    desc: '弓手射程 +25%，射速 +30%',
+  }),
+  Object.freeze({
+    id: Strategy.FireArrow,
+    key: 'FireArrow',
+    nameZh: '火矢',
+    nameEn: 'Fire Arrow',
+    cost: 25,
+    duration: 8,
+    desc: '弓箭点燃敌人，造成 +50% 伤害并附加灼烧',
+  }),
+  Object.freeze({
+    id: Strategy.IronWall,
+    key: 'IronWall',
+    nameZh: '铁壁',
+    nameEn: 'Iron Wall',
+    cost: 20,
+    duration: 8,
+    desc: '盾兵格挡 90% 箭矢，并减少 60% 击退',
+  }),
+  Object.freeze({
+    id: Strategy.IronCavalry,
+    key: 'IronCavalry',
+    nameZh: '铁骑',
+    nameEn: 'Iron Cavalry',
+    cost: 35,
+    duration: 6,
+    desc: '骑兵移速 +40%、冲锋伤害 +30%，无视盾阵阻挡',
+  }),
+  Object.freeze({
+    id: Strategy.HolyHeal,
+    key: 'HolyHeal',
+    nameZh: '圣愈',
+    nameEn: 'Holy Heal',
+    cost: 25,
+    duration: 8,
+    desc: '法师治疗更快，每次回复 +27 生命（狂热期同样生效）',
+  }),
+  Object.freeze({
+    id: Strategy.MagicShield,
+    key: 'MagicShield',
+    nameZh: '魔盾',
+    nameEn: 'Magic Shield',
+    cost: 30,
+    duration: 6,
+    desc: '护盾值翻倍（50），并扩大防巨石结界范围',
+  }),
+  Object.freeze({
+    id: Strategy.DragonRage,
+    key: 'DragonRage',
+    nameZh: '龙怒',
+    nameEn: 'Dragon Rage',
+    cost: 35,
+    duration: 8,
+    desc: '龙骑伤害 +40%，龙息范围 +20%',
+  }),
+  Object.freeze({
+    id: Strategy.AirControl,
+    key: 'AirControl',
+    nameZh: '制空',
+    nameEn: 'Air Control',
+    cost: 25,
+    duration: 8,
+    desc: '龙骑移速 +30%，空战装填更快',
+  }),
+  Object.freeze({
+    id: Strategy.Recruit,
+    key: 'Recruit',
+    nameZh: '急征',
+    nameEn: 'Recruit',
+    cost: 30,
+    duration: 10,
+    desc: '援军训练速度 +50%',
+  }),
+  Object.freeze({
+    id: Strategy.Fortify,
+    key: 'Fortify',
+    nameZh: '固城',
+    nameEn: 'Fortify',
+    cost: 25,
+    duration: 10,
+    desc: '城堡承伤 -40%，城墙弓手射速 +25%',
+  }),
+  Object.freeze({
+    id: Strategy.Recover,
+    key: 'Recover',
+    nameZh: '休整',
+    nameEn: 'Recover',
+    cost: 20,
+    duration: 6,
+    desc: '野战单位每秒回复 +2 生命',
+  }),
+  Object.freeze({
+    id: Strategy.AllAttack,
+    key: 'AllAttack',
+    nameZh: '总攻',
+    nameEn: 'All Attack',
+    cost: 40,
+    duration: 8,
+    desc: '全军移速 +20%，伤害 +20%',
+  }),
+  Object.freeze({
+    id: Strategy.Hurricane,
+    key: 'Hurricane',
+    nameZh: '飓风',
+    nameEn: 'Hurricane',
+    cost: 30,
+    duration: 6,
+    desc: '召唤强顺风，增幅己方箭矢与龙骑',
+  }),
+  Object.freeze({
+    id: Strategy.ArrowRain,
+    key: 'ArrowRain',
+    nameZh: '箭雨',
+    nameEn: 'Arrow Rain',
+    cost: 30,
+    duration: 6,
+    desc: '最多 4 名弓手发动 3 波双箭齐射',
+  }),
+  Object.freeze({
+    id: Strategy.Thunder,
+    key: 'Thunder',
+    nameZh: '雷鸣',
+    nameEn: 'Thunder',
+    cost: 35,
+    duration: 6,
+    desc: '法师对密集地面敌军降下 3 道落雷',
+  }),
+  Object.freeze({
+    id: Strategy.IceArrow,
+    key: 'IceArrow',
+    nameZh: '冰矢',
+    nameEn: 'Ice Arrow',
+    cost: 25,
+    duration: 8,
+    desc: '弓手发射冰箭，命中冻结目标并附加减速',
+  }),
+  Object.freeze({
+    id: Strategy.PoisonArrow,
+    key: 'PoisonArrow',
+    nameZh: '毒矢',
+    nameEn: 'Poison Arrow',
+    cost: 25,
+    duration: 8,
+    desc: '弓手发射毒箭，命中使目标持续中毒掉血',
+  }),
+  Object.freeze({
+    id: Strategy.SummonTroll,
+    key: 'SummonTroll',
+    nameZh: '巨魔召唤',
+    nameEn: 'Summon Troll',
+    cost: 40,
+    duration: 0,
+    desc: '召唤2倍巨型重装巨魔（无时间限制，5名盾兵血量），冲撞击飞、抓人投回敌堡、范围重击打飞回城',
+  }),
+]);
+
+export function gameToWorldX(x) {
+  return (x - GAME_WIDTH / 2) * (FIELD_COLUMNS / GAME_WIDTH);
+}
+
+export function worldToGameX(x) {
+  return x * (GAME_WIDTH / FIELD_COLUMNS) + GAME_WIDTH / 2;
+}
+
+export function gameToWorldY(y) {
+  return (282 - y) * 0.2;
+}
+
+export function laneToWorldZ(laneOffset) {
+  return laneOffset * 0.45;
+}
