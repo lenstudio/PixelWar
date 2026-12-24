@@ -113,7 +113,7 @@ const SFX_CONFIG = {
       sfxUrl('unit_die_4.mp3'),
       sfxUrl('unit_die_5.mp3'),
     ],
-    gain: 0.48,
+    gain: 0.62,
     jitter: 0.08,
   },
   castle_hit:    { urls: EXPLOSION_POOL,             gain: 0.86, jitter: 0.04 },
