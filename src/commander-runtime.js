@@ -590,7 +590,7 @@ export function applyPoisonStack(target, stacksToAdd, duration = 4.0, dpsPerStac
 }
 
 function spawnFreeTrollAt(sim, side, x, hpBonus = 0) {
-  if (sim.battleTime < 60) {
+  if (sim.battleTime < 120) {
     const st = getState(sim, side);
     if (st) st.pendingTrollSpawn = { x, hpBonus };
     return null;
@@ -2612,7 +2612,7 @@ export function updateCommandersRuntime(sim, dt) {
     st.earthAwakenTimer = Math.max(0, st.earthAwakenTimer - dt);
 
     // Deferred troll spawn (3-minute rule)
-    if (st.pendingTrollSpawn && sim.battleTime >= 60) {
+    if (st.pendingTrollSpawn && sim.battleTime >= 120) {
       const p = st.pendingTrollSpawn;
       st.pendingTrollSpawn = null;
       spawnFreeTrollAt(sim, side, p.x, p.hpBonus || 0);
