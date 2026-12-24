@@ -201,6 +201,7 @@ export class GameAudio {
     this._bgmIdx = -1;
     this._lastPlayed = new Map();
     this._rateLimits = { ...RATE_LIMIT_MS };
+    this._pendingRumble = false;
   }
 
   _ensureContext() {
@@ -334,6 +335,10 @@ export class GameAudio {
     }
     this._preloadAll();
     this._syncBgmPlayback();
+    if (this._pendingRumble) {
+      this._pendingRumble = false;
+      setTimeout(() => this.handleEvent('earth_rumble', {}), 350);
+    }
   }
 
   isMuted() {
@@ -530,6 +535,12 @@ export class GameAudio {
   }
 
   handleEvent(type, payload = {}) {
+    // Earth rumble fires before the user's first interaction on a fresh page
+    // load; stash it and replay once audio unlocks.
+    if (type === 'earth_rumble' && !this._unlocked) {
+      this._pendingRumble = true;
+      return;
+    }
     if (!this._unlocked || this._muted || this._sfxVolume <= 0) return;
     if (type === 'commander_skill') {
       type = COMMANDER_SKILL_SFX[payload.kind] || 'strategy';
