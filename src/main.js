@@ -345,6 +345,7 @@ function bootstrap() {
     roundIntro = null;
     ui.hideMatchup({ animate: animateMatchupExit });
     battlefieldIntro = 0;
+    audio.handleEvent('earth_rumble', {});
   };
 
   const resetRun = (options) => {

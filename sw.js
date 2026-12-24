@@ -30,7 +30,7 @@ const OFFLINE_AUDIO = [
   'explosion_1', 'explosion_2', 'explosion_3', 'explosion_4',
   'crater_1', 'crater_2', 'crater_3', 'crater_4', 'thunder', 'lightning', 'heal',
   'ward', 'strategy', 'catapult_fire', 'dragon_fire', 'unit_die_1', 'unit_die_2', 'unit_die_3', 'unit_die_4', 'unit_die_5', 'round_win',
-  'game_over', 'volley_boost', 'gust_shift', 'gust_shift_1', 'gust_shift_2', 'rain_1', 'rain_2', 'magic_cast', 'element_impact', 'troll_attack',
+  'game_over', 'volley_boost', 'gust_shift', 'gust_shift_1', 'gust_shift_2', 'rain_1', 'rain_2', 'magic_cast', 'element_impact', 'troll_attack', 'earth_rumble_1', 'earth_rumble_2',
 ].map((name) => `./assets/sfx/${name}.mp3`);
 
 self.addEventListener('install', (event) => {

@@ -52,6 +52,7 @@ const RATE_LIMIT_MS = {
   magic_cast: 150,
   element_impact: 200,
   troll_attack: 2800,
+  earth_rumble: 4000,
 };
 
 const EXPLOSION_POOL = [
@@ -140,6 +141,14 @@ const SFX_CONFIG = {
   magic_cast:    { url: sfxUrl('magic_cast.mp3'),    gain: 0.62, jitter: 0.05 },
   element_impact: { url: sfxUrl('element_impact.mp3'), gain: 0.68, jitter: 0.05 },
   troll_attack:  { url: sfxUrl('troll_attack.mp3'),  gain: 0.76, jitter: 0.04 },
+  earth_rumble:  {
+    urls: [
+      sfxUrl('earth_rumble_1.mp3'),
+      sfxUrl('earth_rumble_2.mp3'),
+    ],
+    gain: 0.90,
+    jitter: 0.02,
+  },
 };
 
 const COMMANDER_SKILL_SFX = {
