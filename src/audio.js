@@ -41,6 +41,7 @@ const RATE_LIMIT_MS = {
   strategy: 180,
   catapult_fire: 200,
   dragon_fire: 220,
+  dragon_swoop: 320,
   unit_die: 80,
   castle_hit: 110,
   round_win: 800,
@@ -105,6 +106,7 @@ const SFX_CONFIG = {
   strategy:      { url: sfxUrl('strategy.mp3'),      gain: 0.58, jitter: 0.04 },
   catapult_fire: { url: sfxUrl('catapult_fire.mp3'), gain: 0.82, jitter: 0.04 },
   dragon_fire:   { url: sfxUrl('dragon_fire.mp3'),   gain: 0.78, jitter: 0.03 },
+  dragon_swoop:  { url: sfxUrl('dragon_fire.mp3'),   gain: 0.88, jitter: 0.03 },
   unit_die:      {
     urls: [
       sfxUrl('unit_die_1.mp3'),

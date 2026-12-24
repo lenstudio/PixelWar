@@ -203,6 +203,8 @@ const SCREEN_WEATHER = {
   [WeatherKind.MeteorShower]: '陨石雨',
   [WeatherKind.Snow]: '大雪',
   [WeatherKind.Tornado]: '龙卷风',
+  [WeatherKind.Dragon]: '巨龙来袭',
+  [WeatherKind.Earthquake]: '地动山摇',
 };
 const SCOREBOARD_WIDTH = 32;
 const SCOREBOARD_HEIGHT = 16;
@@ -2806,6 +2808,30 @@ export class BattleScene3D {
       this._cloudColorTarget.setHex(0x9ca3af);
       this._sunColorTarget.setHex(0xe2e8f0);
       this._fogDensityTarget = 0.0068;
+    } else if (weather === WeatherKind.Earthquake) {
+      // 地动山摇：尘土飞扬的昏黄天空
+      this._skyTopTarget.setHex(0x4a3218);
+      this._skyHorizonTarget.setHex(0x8a5a24);
+      this._fogTarget.setHex(0x6b4a22);
+      targetSunIntensity = 0.85;
+      targetHemiIntensity = 0.62;
+      showSun = false;
+      moonTargetOpacity = 0.2;
+      this._cloudColorTarget.setHex(0x92703c);
+      this._sunColorTarget.setHex(0xfbbf24);
+      this._fogDensityTarget = 0.0105;
+    } else if (weather === WeatherKind.Dragon) {
+      // 巨龙来袭：压抑紫黑天空
+      this._skyTopTarget.setHex(0x2a1533);
+      this._skyHorizonTarget.setHex(0x6b2f6e);
+      this._fogTarget.setHex(0x3a1d42);
+      targetSunIntensity = 0.72;
+      targetHemiIntensity = 0.55;
+      showSun = false;
+      moonTargetOpacity = 0.45;
+      this._cloudColorTarget.setHex(0x7e3f8f);
+      this._sunColorTarget.setHex(0xe879f9);
+      this._fogDensityTarget = 0.0085;
     } else if (isFever) {
       // Dramatic Minecraft sunset / golden-crimson Fever atmosphere
       this._skyTopTarget.setHex(0x9a3412);

@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0e14" />
+  <title>PixelWar 平衡性压测台</title>
+  <link rel="stylesheet" href="./balance.css?v=1798069024" />
+  <script type="importmap">
+    {
+      "imports": {
+        "./balance-page.js": "./balance-page.js?v=1798087445",
+        "./suites.js": "./suites.js?v=1798087713",
+        "./sim-harness.js": "./sim-harness.js?v=1798090728",
+        "./rework-config.js": "./rework-config.js?v=1798088990",
+        "./balance-worker.js": "./balance-worker.js?v=1798069024",
+        "../src/simulation.js": "../src/simulation.js?v=1798090936",
+        "../src/balance-rules.js": "../src/balance-rules.js?v=1798090728",
+        "../src/constants.js": "../src/constants.js?v=1798090724",
+        "../src/commanders.js": "../src/commanders.js?v=1798049869",
+        "../src/commander-ai.js": "../src/commander-ai.js?v=1798090951",
+        "../src/commander-runtime.js": "../src/commander-runtime.js?v=1798090951"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <h1>PixelWar 平衡性压测台</h1>
+        <div class="subtitle">独立测试路径（零污染主项目） · 浏览器多核并行计算 + PHP/SQLite 断点续跑</div>
+      </div>
+      <div class="status-pills">
+        <span class="pill"><span id="net-dot" class="dot idle"></span><span id="net-pill-text">连接中...</span></span>
+        <span id="config-hash-pill" class="pill mono">参数指纹: --</span>
+        <span id="client-pill" class="pill mono">客户端: --</span>
+      </div>
+    </header>
+
+    <div id="recovery-banner" class="banner" role="alert">
+      <div><strong>发现未完成的压测</strong>：<span id="recovery-text"></span></div>
+      <button id="btn-banner-resume" class="success">一键恢复运行</button>
+    </div>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>
+          <span>1. 新建压测任务</span>
+          <a href="./auto-test.html">一键跑完本轮测试</a>
+        </h2>
+        <p class="hint"><a href="./auto-test.html?plan=counterplay">一键复测：骑弓破阵 / 雷击脱队</a></p>
+        <div id="suite-list" class="suite-list"></div>
+        <div class="controls-row" aria-label="下一轮压测模板">
+          <button type="button" id="btn-brokk-control">载入 v6 对照</button>
+          <button type="button" id="btn-brokk-candidate">载入 v7 候选</button>
+          <span class="hint">Brokk 单变量：巨魔血量倍率 0.72 → 0.65；每组 828 场，载入后手动开始</span>
+        </div>
+        <div class="controls-row" aria-label="Brokk 技能与配兵模板">
+          <label class="inline" for="brokk-v8-mode">Brokk v8 模板</label>
+          <select id="brokk-v8-mode"></select>
+          <button type="button" id="btn-brokk-v8">载入所选模板</button>
+          <button type="button" id="btn-v8-showcase-control">载入观赏性对照</button>
+          <button type="button" id="btn-v8-formation-control">载入阵法对照</button>
+          <span class="hint">观赏性两组各 1,008 场；阵法两组各 828 场并记录指令</span>
+        </div>
+        <div class="controls-row" aria-label="下一轮重点对阵方案">
+          <label class="inline" for="next-round-mode">下一轮专项</label>
+          <select id="next-round-mode"></select>
+          <button type="button" id="btn-next-round">载入专项</button>
+          <span class="hint">先跑专项对照，再分开跑各候选；每组 288 场</span>
+        </div>
+        <div class="controls-row">
+          <input id="run-label" type="text" placeholder="备注（如：调整弓手射程前基线）" />
+          <input id="focus-commander" type="text" placeholder="可选：仅测某统帅ID" style="min-width:150px" />
+          <label class="inline">并发线程
+            <input id="worker-count" type="number" min="1" max="16" value="4" />
+          </label>
+          <label class="inline">敏感度每项场次
+            <input id="sens-games" type="number" min="2" max="40" step="2" value="24" />
+          </label>
+          <label class="inline">统帅互测轮次
+            <input id="cmd-rounds" type="number" min="1" max="25" step="1" value="10" />
+          </label>
+          <label class="inline">规则方案
+            <select id="rules-mode">
+              <option value="rework_v7">实验方案 v7（Brokk 巨魔血量单变量）</option>
+              <option value="rework_v6" selected>实验方案 v6（v5 终版收尾：微调 4 离群统帅）</option>
+              <option value="rework_v5">实验方案 v5（7兵种 + 24统帅激进特化与强相克）</option>
+              <option value="rework_v4">实验方案 v4（v3 + 新增 3人口/2s 轻步兵反骑）</option>
+              <option value="rework_v3">实验方案 v3（底层收尾 + 9统帅调优 + 龙卷风降频）</option>
+              <option value="rework_v2">实验方案 v2（降术士AoE + 强骑兵盾兵 + 调巨魔/龙卷风）</option>
+              <option value="rework_v1">实验方案 v1（牧师/术士分拆 + 无保护罩 + 新相克）</option>
+              <option value="baseline">正式服基线规则（对照用）</option>
+            </select>
+          </label>
+          <label class="inline">中立 Boss
+            <select id="boss-mode">
+              <option value="auto" selected>自动（套件五约 1/3 出场）</option>
+              <option value="on">全部开启</option>
+              <option value="off">全部关闭</option>
+            </select>
+          </label>
+          <label class="inline">
+            <input type="checkbox" id="paired-commander-rounds" />
+            套件二 / 五同种子换边
+          </label>
+          <label class="inline">
+            <input type="checkbox" id="record-formation-orders" />
+            记录套件五兵种指令
+          </label>
+          <label class="inline">
+            <input type="checkbox" id="targeted-schedule" />
+            套件五使用 8 组重点对阵
+          </label>
+        </div>
+        <div class="controls-row">
+          <button id="btn-start" class="primary">开始新压测</button>
+          <button id="btn-pause" disabled>暂停</button>
+          <button id="btn-resume" class="success" disabled>继续恢复</button>
+          <button id="btn-refresh">刷新列表</button>
+          <span id="est-total" class="mono muted" style="font-size:12px;">预计 -- 场</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>2. 实时进度与线程状态</span>
+          <span class="hint">支持掉线自动重连 &amp; 租约超时回收</span>
+        </h2>
+        <div class="progress-wrap">
+          <div class="progress-head">
+            <span id="progress-text" class="mono">尚未开始</span>
+          </div>
+          <div class="progress-bar">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+        <div id="suite-bars" class="suite-bars"></div>
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="label">吞吐速率</div>
+            <div id="kpi-rate" class="value">--</div>
+          </div>
+          <div class="kpi">
+            <div class="label">已耗时</div>
+            <div id="kpi-elapsed" class="value">--</div>
+          </div>
+          <div class="kpi">
+            <div class="label">预计剩余</div>
+            <div id="kpi-eta" class="value">--</div>
+          </div>
+          <div class="kpi">
+            <div class="label">本地待提交缓冲</div>
+            <div id="kpi-buffer" class="value">0</div>
+          </div>
+        </div>
+        <div id="worker-chips" class="worker-chips"></div>
+        <div id="log-box" class="log-box"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>
+        <span>3. 历史压测批次（SQLite）</span>
+        <span class="hint">数据存储于 balance-lab/data/balance.sqlite</span>
+      </h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>批次编号</th>
+              <th>备注</th>
+              <th>参数指纹</th>
+              <th>状态</th>
+              <th class="num">进度</th>
+              <th>最后更新</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>4. 分析报告：<span id="summary-run-id" class="mono muted">未选择</span></span>
+        <span>
+          <button id="btn-download" class="small">下载报告 JSON</button>
+        </span>
+      </h2>
+      <div class="code-bar">
+        <span class="muted">Agent 读取命令:</span>
+        <code id="agent-cmd">php balance-lab/export_for_agent.php summary latest</code>
+        <button id="btn-copy-cmd" class="small">复制</button>
+      </div>
+
+      <h3 style="font-size:13px;margin:14px 0 8px;">兵种 / 巨魔 / 牧师 / 步兵全维因果指标</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>兵种</th>
+              <th class="num">招募数</th>
+              <th class="num">伤/人口</th>
+              <th class="num">伤/训练秒</th>
+              <th class="num">均存活</th>
+              <th class="num">EHP</th>
+              <th class="num">秒杀率</th>
+              <th class="num">过量伤</th>
+              <th class="num">接敌耗时</th>
+              <th class="num">零输出阵亡</th>
+              <th class="num">先手白嫖</th>
+              <th class="num">实/理攻速</th>
+              <th class="num">格挡/冲锋/爆头/治疗/龙息</th>
+            </tr>
+          </thead>
+          <tbody id="role-metrics-tbody"></tbody>
+        </table>
+      </div>
+
+      <h3 style="font-size:13px;margin:16px 0 8px;">中立 Boss（巨龙）统计</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="num">出场局数</th>
+              <th class="num">被击杀率</th>
+              <th class="num">均存活</th>
+              <th class="num">均承伤</th>
+              <th class="num">场均输出（左 / 右）</th>
+              <th class="num">场均击杀</th>
+              <th class="num">场均抓举 / 喷火</th>
+              <th class="num">有 Boss 均时长</th>
+              <th class="num">无 Boss 均时长</th>
+            </tr>
+          </thead>
+          <tbody id="boss-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="grid-2" style="margin-top:16px;margin-bottom:0;">
+        <div>
+          <h3 style="font-size:13px;margin:0 0 8px;">套件一 · 5×5 纯兵种克制热力图</h3>
+          <div id="matrix-wrap" class="table-wrap"></div>
+        </div>
+        <div>
+          <h3 style="font-size:13px;margin:0 0 8px;">套件三 · 单属性敏感度前 20（胜率变化）</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>扰动项</th>
+                  <th class="num">局数</th>
+                  <th class="num">胜率变化</th>
+                  <th class="num">均城血差</th>
+                </tr>
+              </thead>
+              <tbody id="sens-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <h3 style="font-size:13px;margin:16px 0 8px;">套件四 · 统帅被动与主动技能评估（vs 无统帅均衡基线）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>统帅名称</th>
+              <th class="num">纯被动胜率</th>
+              <th class="num">纯被动城血差</th>
+              <th class="num">被动+主动胜率</th>
+              <th class="num">主动净增胜率</th>
+              <th class="num">主动净增城血</th>
+              <th class="num">场均大招次数</th>
+            </tr>
+          </thead>
+          <tbody id="cmd-skills-tbody"></tbody>
+        </table>
+      </div>
+
+      <h3 style="font-size:13px;margin:16px 0 8px;">天气影响统计（来自套件五 · 6 种天气）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>天气</th>
+              <th class="num">局数</th>
+              <th class="num">均时长</th>
+              <th class="num">狂热率</th>
+              <th>最克制 / 最被克制</th>
+              <th>最强 / 最弱</th>
+              <th>前 5 名胜率明细</th>
+            </tr>
+          </thead>
+          <tbody id="weather-tbody"></tbody>
+        </table>
+      </div>
+
+      <h3 style="font-size:13px;margin:16px 0 8px;">地形影响统计（来自套件五 · 19 种地形）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>地形</th>
+              <th class="num">局数</th>
+              <th class="num">均时长</th>
+              <th class="num">狂热率</th>
+              <th>最克制 / 最被克制</th>
+              <th>最强 / 最弱</th>
+              <th>前 5 名胜率明细</th>
+            </tr>
+          </thead>
+          <tbody id="terrain-tbody"></tbody>
+        </table>
+      </div>
+
+      <h3 style="font-size:13px;margin:16px 0 8px;">套件五 · 统帅双循环胜率榜</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>统帅名称</th>
+              <th class="num">局数</th>
+              <th class="num">总胜率</th>
+              <th class="num">左右偏差</th>
+              <th class="num">均时长</th>
+              <th class="num">狂热率</th>
+              <th>最克制 / 最被克制</th>
+            </tr>
+          </thead>
+          <tbody id="cmd-tbody"></tbody>
+        </table>
+      </div>
+      <details id="formation-order-summary" hidden>
+        <summary>套件五 · 兵种指令分布</summary>
+        <p class="hint">每秒抽样一次，仅统计有该兵种活动单位的时刻。盾与步兵、牧师与术士按原始兵种槽合并。</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>统帅</th><th>兵种槽</th><th class="num">样本</th><th class="num">前进</th><th class="num">待机</th><th class="num">撤退</th></tr></thead>
+            <tbody id="formation-order-tbody"></tbody>
+          </table>
+        </div>
+      </details>
+      <details id="targeted-summary" hidden>
+        <summary>重点对阵 · 克制触发与资源占用</summary>
+        <p id="targeted-triggers" class="hint"></p>
+        <p id="counterplay-triggers" class="hint" hidden></p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>统帅</th><th>场次</th><th>场均谋略满槽（秒）</th><th>场均人口占满（秒）</th><th>场均溢出谋略点</th></tr></thead>
+            <tbody id="targeted-resource-tbody"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  </div>
+
+  <script type="module">import './balance-page.js';</script>
+</body>
+</html>

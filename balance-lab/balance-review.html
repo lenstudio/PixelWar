@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="PixelWar 七轮平衡性压测复盘：统帅强度、对局节奏、流派差异与下一轮验证重点。">
+  <title>PixelWar｜平衡性调参评估</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #102838;
+      --muted: #476071;
+      --line: #d8e2e8;
+      --paper: #f2f6f7;
+      --accent: #00665c;
+      --soft: #e1f3ee;
+      --risk: #8b3f0b;
+      --risk-bg: #fff1e3;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.65 system-ui, sans-serif; }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:focus-visible, [tabindex]:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    .wrap { width: min(1120px, calc(100% - 2rem)); margin-inline: auto; }
+    header { background: #102838; color: #fff; padding: clamp(2rem, 7vw, 5rem) 0 2rem; }
+    header p { max-width: 65ch; color: #d4e5eb; }
+    .eyebrow { margin: 0; font-size: .86rem; font-weight: 700; letter-spacing: .08em; }
+    h1, h2, h3 { line-height: 1.25; }
+    h1 { font-size: clamp(2rem, 6vw, 4rem); margin: .5rem 0 1rem; }
+    h2 { margin: 0 0 1rem; font-size: clamp(1.4rem, 3vw, 1.9rem); }
+    h3 { margin: 0 0 .65rem; font-size: 1.1rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; margin-top: 1.5rem; }
+    nav a { color: #a8f0dc; }
+    main { padding-block: 1.5rem 2rem; }
+    section { margin-block: 1.5rem; scroll-margin-top: 1rem; }
+    .panel, .metric { background: #fff; border: 1px solid var(--line); border-radius: .85rem; padding: clamp(.85rem, 2.5vw, 1.6rem); }
+    .metrics, .split { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+    .metric p { margin: 0; }
+    .metric strong { display: block; color: var(--accent); font-size: 2rem; line-height: 1.25; margin: .25rem 0; }
+    .note, caption, footer { color: var(--muted); font-size: .9rem; }
+    .callout { background: var(--risk-bg); border-inline-start: .25rem solid var(--risk); padding: .65rem 1rem; }
+    .table-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+    caption { text-align: left; padding: 0 0 .45rem; }
+    th, td { padding: .5rem .65rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    thead { background: var(--paper); }
+    tbody th { font-weight: 600; }
+    .best { background: var(--soft); font-weight: 700; }
+    .outlier { background: var(--risk-bg); }
+    .rounds { padding-inline-start: 1.4rem; }
+    .rounds li, .next li { margin-block: .5rem; }
+    .chart { list-style: none; padding: 0; margin: 0; }
+    .chart li { display: grid; grid-template-columns: minmax(7.7rem, max-content) 1fr 3.5rem; gap: .55rem; align-items: center; margin-block: .55rem; }
+    .track { display: block; background: var(--paper); border-radius: .25rem; }
+    .track::before { content: ""; display: block; width: var(--value); height: .75rem; background: var(--accent); border-radius: inherit; }
+    .risk-bar .track::before { background: var(--risk); }
+    .chart strong { font-variant-numeric: tabular-nums; text-align: right; }
+    details { margin-top: 1rem; }
+    summary { cursor: pointer; color: var(--accent); font-weight: 650; }
+    details .table-scroll { margin-top: .6rem; }
+    footer { padding-block: 0 2rem; }
+    @media print {
+      body, header { background: #fff; color: #000; }
+      header { padding: 0; }
+      header p, a { color: #222; }
+      .wrap { width: 100%; }
+      nav { display: none; }
+      .panel, .metric { border-color: #bbb; }
+      .track::before { print-color-adjust: exact; }
+      tr, h2, h3 { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="eyebrow">PIXELWAR · 调参复盘 · <time datetime="2026-12-24">2026-12-24</time></p>
+      <h1>平衡性调参评估</h1>
+      <p>首轮复盘覆盖 7 个批次、48,280 场仿真；另纳入 v7 配对专项及 v8 观赏性测试。<strong>v8 观赏性整合首次让 Brokk 在配对专项中落入目标区间（60.51%），轻步兵也更少零输出阵亡；龙卷风长局和固定配兵仍待优化。</strong></p>
+      <nav aria-label="报告目录">
+        <a href="#counterplay-plan">最新 · 反制复测</a><a href="#auto-results">一键压测结果</a><a href="#next-round">本轮计划</a><a href="#style">统帅风格与翻盘</a><a href="#v8-showcase">v8 观赏性实测</a><a href="#brokk-paired">v7 配对复测</a><a href="#rounds">七轮对比</a><a href="#commanders">统帅</a><a href="#tempo">节奏与天气</a><a href="#compositions">流派与兵种</a><a href="#validation">前轮验证建议</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section id="counterplay-plan" class="panel">
+      <h2>反制复测 · 骑弓有没有打中，雷击有没有拆散盾巨魔</h2>
+      <p><a href="./auto-test.html?plan=counterplay">一键复测 4 批，共 432 场</a>。覆盖 Brokk–Huoqu、Brokk–Tesla 和 Tesla–Draco；每批 108 场，场景相同、同种子换边。顺序是 A/A 对照一、A/A 对照二、Huoqu 骑弓候选、Tesla 雷击候选。两个候选分别与同一对照比较。</p>
+      <p><strong>正式结果：4 批、432 场均已完成。</strong> <a href="./index.html?run_id=run_auto_72fff92d605b97c1f55f2ed8b44d1c9b_1">对照一</a>与<a href="./index.html?run_id=run_auto_72fff92d605b97c1f55f2ed8b44d1c9b_2">对照二</a>的任务参数、胜负、局长、城血轨迹、指令及其余对局数据逐场一致（仅排除实际执行耗时）。两候选的赛程与对照逐场一致；旧的 3,384 场保留作为历史记录。</p>
+      <ul class="next">
+        <li><strong><a href="./index.html?run_id=run_auto_72fff92d605b97c1f55f2ed8b44d1c9b_3">Huoqu 骑弓候选</a>：</strong>两名骑兵与能射到同一接战目标的弓手就位后才开破阵。对 Brokk 仍是 5/36 胜（四场由负转胜，四场由胜转负），落后至少 60 城血后获胜仍是 2 场。技能施放 160 → 123 次，齐射出箭 38 → 52 支，但在标记有效期内伤到原目标的箭 3 → 0 支。本地用正式场景重跑并追踪这 52 支箭：<strong>50 支撞上原目标以外的盾兵，另外 2 支没有命中单位</strong>。下一项应把「目标位于射程内」改为检查射线或等待盾线缺口，保留盾兵拦截价值。对照任务 #75（种子 1007976728）值得复盘：Huoqu 曾落后 203 城血仍获胜，并有 3 支齐射箭命中标记；候选同场落败。现有数据不能证明这 3 次命中就是逆转原因。</li>
+        <li><strong><a href="./index.html?run_id=run_auto_72fff92d605b97c1f55f2ed8b44d1c9b_4">Tesla 雷击候选</a>：</strong>术士雷击打伤仍有盾护的巨魔，附加 1.2 秒减速。对 Brokk 从 22/36 胜到 25/36，八场由负转胜、五场由胜转负；对 Draco 为 15/36 → 16/36。对 Brokk 的脱队观察窗口从 33/169 变为 31/154（19.5% → 20.1%）；按天气拆分，风暴 7/12 → 11/12、晴天 6/12 → 5/12、龙卷风维持 9/12。样本较少，暂不能认定胜局增加来自拆散阵线，不合入当前版本。</li>
+      </ul>
+      <p class="note">脱队定义：雷击命中有盾护的巨魔后开启 3 秒观察窗口，连续命中不重复开启；3 秒时仍存活且近旁已无盾兵才计数。该口径不区分盾兵离位和盾兵阵亡。任务编号从 0 开始。</p>
+    </section>
+
+    <section id="auto-results" class="panel">
+      <h2>最新 · 一键压测 8 批、3,384 场</h2>
+      <p><strong>军令改变了打法，关键破阵还没打出来。</strong> 阵法实验里 Huoqu 的骑兵待机采样占比从 7.0% 升到 27.9%，但对 Brokk 仍是 2 胜 34 负。火毒箭值得复测；谋略上限没有触发，人口差暂不合入。</p>
+
+      <h3>阵法 A/B · 每组 828 场</h3>
+      <ul class="next">
+        <li><a href="./index.html?run_id=run_auto_a949f9bac7c978c3d2762b2b4f5f820e_1">阵法对照</a> → <a href="./index.html?run_id=run_auto_a949f9bac7c978c3d2762b2b4f5f820e_2">阵法实验</a>：Brokk 总胜率 60.87% → 61.71%，仍在 35%–65% 护栏内；Tesla 对 Brokk 从 24/36 胜到 26/36，Lance 仍为 3/36。</li>
+        <li>除 Huoqu 骑兵待机变化外，Brokk 盾兵待机采样占比 5.2% → 8.6%，Tesla 的牧师／术士槽撤退 3.8% → 4.9%。这些是兵种槽指令采样，不能确认 Huoqu 打标记后是否接上齐射。</li>
+        <li>同一口径下，曾落后至少 60 城血后获胜的对局 161/828 → 176/828（19.4% → 21.3%）；只计 15 秒起、120 秒前且尚未结束的快照。Huoqu 对 Brokk 在阵法组有 23 场触及该落后线，依然没有逆转。</li>
+      </ul>
+
+      <h3>重点专项 · 每组 288 场</h3>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="五项压测结果">
+        <table>
+          <caption>各候选均与同一份<a href="./index.html?run_id=run_auto_a949f9bac7c978c3d2762b2b4f5f820e_3">专项对照</a>比较。专项仅含 8 个重点对阵，胜率不可与 828 场阵法组直接比较。</caption>
+          <thead><tr><th scope="col">候选</th><th scope="col">实测</th><th scope="col">判断</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="./index.html?run_id=run_auto_a949f9bac7c978c3d2762b2b4f5f820e_4">盾兵迎面架盾</a></th><td>30 次触发，分布于 21 场；Huoqu 对 Brokk 5 → 6 胜，Lance 7 → 5 胜，各 36 场。</td><td>机制能触发；先验证触发后骑兵能否撤回重整，暂不扩大保护。</td></tr>
+            <tr><th scope="row"><a href="./index.html?run_id=run_auto_a949f9bac7c978c3d2762b2b4f5f820e_5">火毒抑制巨魔自愈</a></th><td>209 次命中计数全部在 Tesla–Draco；Brokk–Tesla 为 0 次。Tesla 的术士默认使用雷系。</td><td>本轮没有在主目标验证到这条克制。下轮单测雷系打断巨魔推进；火毒另配实际能对巨魔命中的阵容。</td></tr>
+            <tr><th scope="row"><a href="./index.html?run_id=run_auto_a949f9bac7c978c3d2762b2b4f5f820e_6">火毒属性箭压盾</a></th><td>238 场记录到火毒箭命中盾兵，共 18,093 次计数；李广对 Brokk 19 → 16 胜，Huoqu 对李广 3 → 9 胜，各 36 场。</td><td>优先复测。当前同时让未扣血的命中带上元素，也缩短原本会附加的效果；计数不能区分两类命中或重复刷新。先拆开计数，再拆开测试两项变化。</td></tr>
+            <tr><th scope="row"><a href="./index.html?run_id=run_auto_a949f9bac7c978c3d2762b2b4f5f820e_7">统帅谋略上限</a></th><td>对照、候选均无满槽或溢出，仍有 29/288 场胜方不同。</td><td>本轮没有测到上限效果；先测 AI 留点行为，并修正随机来源。</td></tr>
+            <tr><th scope="row"><a href="./index.html?run_id=run_auto_a949f9bac7c978c3d2762b2b4f5f820e_8">统帅人口上限</a></th><td>Huoqu、Tesla 场均满人口 0.72 → 1.55 秒、0.44 → 1.14 秒；专项逆转信号 57 → 52 场。</td><td>上限有接触，但窗口短，还没有显示出值得保留的打法收益。</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="callout"><strong>先修复配对复现，再做取舍。</strong> 已核对 A/B 的种子、阵营、地形、天气和 Boss 设置一致，但开局森林告示牌仍调用独立的 <code>Math.random()</code>。从谋略组抽取 8 场历史上胜方不同的对局固定这一路随机后，两组结果全部一致；只改变这一路随机，8 场中有 1 场胜方改变。当前胜负差只作排查线索。下一轮先固定这一路随机并做同规则 A/A，再复跑 Huoqu 标记接齐射和 Tesla 雷系反制巨魔，不把五个候选直接合并。</p>
+    </section>
+
+    <section id="next-round" class="panel">
+      <h2>本轮计划 · 先让阵法产生相克，再用资源凸显风格</h2>
+      <p><strong>成功标准：</strong>同一位统帅遇到不同对手，会根据敌情改变各兵种的指令；赢的时候能看出他打成了自己的打法，输的时候能看出对手抓住了什么空档。整体胜率是强度护栏，相克、反击和逆转要从交战过程验证。</p>
+      <p>以已测完的 <strong>v8 观赏性整合</strong>为初始底稿。它让 Brokk 降到 60.51%，但他对 Huoqu 仍赢 35/36；逆转信号由 165/828 变为 168/828。仅靠整体胜率改善，还没有解决对阵一边倒。本轮阵法及单项专项已经跑完，见<a href="#auto-results">最新结果</a>。</p>
+
+      <h3>一、先测三个统帅如何带兵</h3>
+      <ul class="next">
+        <li><strong>Brokk · 盾巨魔推进：</strong>盾兵在巨魔身边待机时接冲锋；遇到属性魔法集中打巨魔，允许巨魔短撤、盾兵掩护，等阵线合拢再推。现有阵法试点仅覆盖普通兵种指令，<strong>巨魔短撤与回阵需要单独接入并验证</strong>。</li>
+        <li><strong>Huoqu · 骑弓破阵：</strong>弓手没跟上、盾线完整时，骑兵待机或撤回重整；盾线断开、转向或离开架盾姿态时，骑兵前进打标记、弓手跟进齐射。已有分兵种试点，首测用标记后是否成功跟上齐射来判断。</li>
+        <li><strong>Tesla · 盾法控线：</strong>盾线完整时术士待机施法，敌人密集或巨魔暴露时压进；前排被切后术士撤回，由盾兵接应。观察是否真的出现「敌人扎堆后受罚、散开后有路可打」。</li>
+      </ul>
+      <p class="note">命令优先级：手动指令、城门紧急响应、统帅自动分兵种指令。自动指令设最短保持时间和退出条件，避免在前进／待机之间每次判断都来回跳；受控单位不因刷新军令而解除控制。</p>
+
+      <h3>二、八兵种设定总表</h3>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="下一轮八兵种定位与反制">
+        <table>
+          <caption>方案级约定；状态抗性、技能免疫与基础伤害分别结算。</caption>
+          <thead><tr><th scope="col">兵种</th><th scope="col">想打出的特点</th><th scope="col">对手能抓的机会</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">盾兵</th><td>待机且迎敌时，架住冲锋加成与震退；普通箭仍可格挡。</td><td>前进或从侧后受击时失去架盾保护；属性箭仍可附加减弱后的元素效果。</td></tr>
+            <tr><th scope="row">轻步兵</th><td>快速补缺口，靠现有抗击退多争取一次接战。</td><td>不享受架盾免疫；开阔地怕箭雨，扎堆怕群攻。</td></tr>
+            <tr><th scope="row">骑兵</th><td>有助跑距离才形成突破；首波失利时撤回重整。</td><td>怕正面完整盾阵；停下来后可被步兵拦截、被远程集火。</td></tr>
+            <tr><th scope="row">弓手</th><td>受掩护时站住持续输出，属性箭软化盾线，保留对空。</td><td>撤退时中断输出；失去前排后怕骑兵进身与范围法术逼位。</td></tr>
+            <tr><th scope="row">术士</th><td>属性法术破阵，优先找扎堆部队或脱离掩护的巨魔。</td><td>分散站位可降低群攻价值；施法空档容易被突进单位抓到。</td></tr>
+            <tr><th scope="row">牧师</th><td>回血保持单体；后续试有冷却的元素护持，只护住自身一次。</td><td>护持消耗后照常承受法术；物理攻击可直接威胁后排。</td></tr>
+            <tr><th scope="row">龙骑</th><td>后续验证高度窗口：巡航时地面近战打不到，俯冲后能打出爆发。</td><td>巡航仍可被对空攻击命中；俯冲或低空恢复时更容易被集火。</td></tr>
+            <tr><th scope="row">巨魔</th><td>与盾兵协同推进，保留对普通抓举与击退的优势。</td><td>怕术士属性法术：火／毒压续战，冰／雷制造脱队窗口；不靠一次施法就废掉巨魔。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>首批只测三条：</strong>① 盾兵架盾的冲锋判定，普通伤害照常结算；② 巨魔受术士属性法术时，先单测削弱续战的窗口（候选：火或毒持续时自愈 −25%，同类不叠加），冰雷放后续；③ 属性箭打盾兵时，物理部分照旧格挡，只有附带效果以较低强度通过（候选：原效果的 50%，同类不叠加）。<strong>整支箭被掩体拦下时不触发</strong>。天气、Boss、统帅主动技能与术士普攻分别记来源。</p>
+
+      <h3>三、资源上限用于取舍，不给强势统帅叠数值</h3>
+      <p>当前默认上阵额度 35 人口、预备兵源上限 35、谋略点上限 100。先不动预备兵源、开局资源和恢复速度。第一轮只试谋略点上限：Brokk 90、Huoqu 105、Tesla 110；同组保持人口 35。下一组再单独试人口：Brokk 35、Huoqu 34、Tesla 32，谋略点恢复 100。其余统帅保持默认。数值是候选，若上限很少触发，优先检查 AI 的留点和出兵决策。</p>
+
+      <h3>四、批次顺序与验收</h3>
+      <ol class="next">
+        <li><strong>先跑现成阵法 A/B，各 828 场。</strong> 使用「载入阵法对照」和「v8 阵法实验」，保留同场景、同种子、换边和指令记录。重点复盘 Brokk–Huoqu、Brokk–Lance、Brokk–Tesla。确认胜负不同的局里，确实出现对应的命令与交战过程。</li>
+        <li><strong>先做机制场景，再做属性单项 A/B。</strong> 固定场景验证盾兵迎敌／背向及待机／前进、巨魔有无盾护、普攻箭／属性箭／被掩体截断。针对性赛程拟为 8 对阵 × 3 天气 × 3 场景种子 × 2 阵营 × 2 Boss 开关，即<strong>每组 288 场</strong>；天气、地形和 Boss 设置在对照与候选间完全对齐。候选对阵：Brokk 对 Huoqu、Lance、Tesla、李广；Huoqu 对 Tesla、李广；Tesla 对 Draco、Freya。</li>
+        <li><strong>再做资源单项与组合验证。</strong> 只有在对局出现谋略溢出、或明确被上阵额度卡住时，才把对应差异纳入候选。策划侧看谋略满槽、施放前存量、人口阻塞和对局后段能否再交一轮技能；配兵权重、训练时长、龙卷风和兵源恢复不跟着这一组改。</li>
+        <li><strong>通过专项后再跑全量。</strong> 保留旧种子做对照，再用一套未参加调参的新种子验证。复查 24 位统帅完整对阵、固定配兵和长局分位数。Brokk 仍以 35%–65% 为强度护栏；Huoqu 对 Brokk 要出现可复现的破阵胜局，同时保留盾阵撑过首轮再反推的胜局。不能只看平均值或把所有相克削平。</li>
+      </ol>
+      <p class="callout"><strong>压测台入口：</strong>在<a href="./index.html">压测台</a>的「下一轮专项」先载入<strong>专项对照</strong>，再依次加载盾兵架盾、巨魔自愈压制、火毒箭压盾、谋略上限、人口上限五个候选。每组 288 场，复用 8 对阵 × 3 天气 × 3 地形场景 × 2 阵营 × 2 Boss 开关。首测火毒箭按约半数伤害跳数离散取整；术士火毒命中巨魔后，短时间降低自愈。各组默认只改变所选的一项。</p>
+      <p>目前摘要已记录分兵种指令抽样、克制触发次数、场均谋略满槽与溢出、场均人口占满。军令原因、标记接齐射、关键动作后约 10 秒的推进与城血变化仍需观战或后续事件埋点。每个重点对阵至少挑出「典型相克」「劣势反击」「一边倒」各一场可用样本；找不到某类就照实标注。</p>
+    </section>
+
+    <section id="style" class="panel">
+      <h2>调参目标 · 让观众看得出谁在打、为什么能赢</h2>
+      <p>总体胜率负责约束强度，作战风格要从对局过程判断。目标是让每位统帅有一个能被辨认的制胜条件、一个对方能利用的反制窗口，以及在逆风下还能打出来的代表性打法。</p>
+      <h3>现有结果：Brokk 总胜率改善，逆转局数量变化很小</h3>
+      <p>按现有每 15 秒的城血快照计数：在 15 秒起、120 秒前且尚未结束时，曾落后至少 60 城血、最后却获胜，记作一次逆转信号。原 v8 组合有 <strong>165/828（19.9%）</strong>，观赏性整合有 <strong>168/828（20.3%）</strong>。该指标会漏掉采样间隔内的变化，也不能判断观众是否看懂逆转原因。</p>
+      <ul class="next">
+        <li><strong>优先修 Brokk 对 Huoqu 的反制窗口。</strong> v8 整合里 Huoqu 只赢 1/36，出现过 30 场落后至少 60 城血，未出现按上述定义的逆转。先试把「骑兵打标记、弓手跟进齐射」集中在破阵窗口：等骑兵和弓队能同时跟进再交技能。观察有没有切断盾兵与巨魔的联动，再决定是否改伤害。</li>
+        <li><strong>保留 Brokk 的集结反推和 Tesla 的克制方向。</strong> Brokk 对 Tesla 赢 10/36，其中 4 场曾明显落后；可以挑这些局观战，验证胜利是否真来自集结反推。若 Tesla 的连锁输出确实惩罚扎堆，优先保留该特点，再找 Brokk 在疏开队形或对手技能空窗时的机会。</li>
+        <li><strong>下一轮同时记三个维度。</strong> ① 风格动作是否出现，例如 Brokk 盾巨魔协同、Huoqu 标记接齐射；② 打出动作后 10 秒是否推进、破阵或造成城血变化；③ 主要劣势对局中该动作能否制造反击。用现有城血快照先挑逆转、相克和一边倒的样本，再人工观战或加事件埋点确认原因。</li>
+      </ul>
+      <p><strong>兵种指挥试点：</strong><a href="./index.html">压测台</a>可载入「阵法对照」与「v8 阵法实验」。基于同一观赏性规则，两组各 828 场、逐局配对。试点只让 Brokk、Huoqu、Tesla 根据队形和敌情改变兵种指令，保留手动指令与城门应急。摘要按兵种槽显示前进、待机、撤退的抽样占比。</p>
+    </section>
+
+    <section id="v8-showcase" class="panel">
+      <h2>v8 观赏性：Brokk 达标，节奏和流派仍有问题</h2>
+      <p>v8 组合对照和观赏性整合均完成 1,008 场。逐项核对了种子、左右阵营、对阵、地形、天气和 Boss；两组均为 828 场 Brokk 对阵及 180 场晴天固定配兵。任务载荷除规则 ID 外，只有包含骑兵突袭或箭雨的 108 场固定配兵对局使用不同权重。</p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="v8 观赏性配对指标">
+        <table>
+          <caption>配对对照为原 v8 组合，候选为 v8 观赏性整合；P90 是 90% 对局在该时长以内结束的分位点。</caption>
+          <thead><tr><th scope="col">指标</th><th scope="col">v8 组合对照</th><th scope="col">观赏性整合</th><th scope="col">变化</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Brokk 总胜率</th><td>593/828 · 71.62%</td><td class="best">501/828 · 60.51%</td><td>−11.11 个百分点</td></tr>
+            <tr><th scope="row">Brokk 无 Boss 胜率</th><td>406/552 · 73.55%</td><td class="best">334/552 · 60.51%</td><td>−13.04 个百分点</td></tr>
+            <tr><th scope="row">Brokk 场均主动技次数</th><td>3.00</td><td>2.58</td><td>−0.42 次</td></tr>
+            <tr><th scope="row">龙卷风狂热率</th><td>55/138 · 39.86%</td><td>53/138 · 38.41%</td><td>少 2 场</td></tr>
+            <tr class="outlier"><th scope="row">龙卷风 P90 时长</th><td>158.45 秒</td><td>162.80 秒</td><td>+4.35 秒</td></tr>
+            <tr><th scope="row">轻步兵零输出阵亡占比（埋点口径）</th><td>4,128/7,594 · 54.36%</td><td class="best">3,860/7,781 · 49.61%</td><td>−4.75 个百分点</td></tr>
+            <tr><th scope="row">均衡流胜率</th><td>53/60 · 88.33%</td><td>51/60 · 85.00%</td><td>少 2 胜</td></tr>
+            <tr class="outlier"><th scope="row">骑兵突袭胜率</th><td>14/60 · 23.33%</td><td>11/60 · 18.33%</td><td>少 3 胜</td></tr>
+            <tr><th scope="row">箭雨胜率</th><td>23/60 · 38.33%</td><td>24/60 · 40.00%</td><td>多 1 胜</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul class="next">
+        <li><strong>Brokk 可以进入全量验证。</strong> 同一赛程下，v6 对照是 72.58%，原 v8 组合是 71.62%，整合后是 60.51%。整合对比中，188 场由赢变输、96 场由输变赢；按对手分层并以左右换边场景为重抽样单位，差值的 95% 区间约为 −14.86 到 −7.49 个百分点。总胜率已经达标，但对 Huoqu 从 34/36 变成 35/36，对 Lance 仍有 30/36；对 Tesla 则从 21/36 降到 10/36。</li>
+        <li><strong>轻步兵改善，龙卷风缩时未解决长局。</strong> 轻步兵收益主要来自循环互测：零输出阵亡率从 62.43% 降至 56.21%，固定配兵里几乎持平（31.01% → 30.96%）。龙卷风均时长只缩短约 0.26 秒，P90 反而上升；整个循环互测的狂热局也仍是 114 场。需要单独测连续卷入是否拖长脱战，并人工观战核对。</li>
+        <li><strong>固定配兵建议先恢复骑兵突袭原权重。</strong> 加权后实际骑兵人口占比从 28.07% 升到 36.70%，训练槽利用率却从 54.20% 降到 45.11%。箭雨虽然多赢 1 场，平均城血差却从 −29.4 变成 −41.1。两种模板都先拆开复测，尤其关注训练队列和第一波对后排的实际威胁。</li>
+      </ul>
+      <p class="callout"><strong>建议保留整合作为测试候选。</strong> 下一轮先把 Brokk 施法条件、轻步兵抗击退拆开，在原 v8 组合上复测；龙卷风改测连续卷入或控制间隔，骑兵突袭另测训练节奏。现有结果是组合效果，不能独立归因于某一项。</p>
+      <p class="note">观赏性对照：<code>run_20261224_040237_f028</code>；整合：<code>run_20261224_040358_2d70</code>。轻步兵指标的分子仅计零输出阵亡，埋点分母会把终局存活单位也纳入，不能解读成所有阵亡者中的比例。本地库没有 v8 被动、主动、配兵三个单项的独立批次。首轮七轮统计与这些专项分开计数。</p>
+    </section>
+
+    <section id="brokk-paired" class="panel">
+      <h2>v7 配对复测：有改善，未达标</h2>
+      <p>v7 只将 Brokk 巨魔血量倍率从 0.72 降至 0.65。对照与候选均完成 828 场：23 位对手各 36 场，共 414 个换边场景。逐局核对确认两组使用相同的种子、地形、天气和 Boss 条件。</p>
+      <div class="split">
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Brokk 配对复测汇总">
+          <table>
+            <caption>同场景配对对比，胜率均从 Brokk 视角计算</caption>
+            <thead><tr><th scope="col">指标</th><th scope="col">v6 对照</th><th scope="col">v7 候选</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">总胜率</th><td>601/828 · 72.58%</td><td>576/828 · 69.57%</td></tr>
+              <tr><th scope="row">有 Boss</th><td>186/276 · 67.39%</td><td>175/276 · 63.41%</td></tr>
+              <tr class="outlier"><th scope="row">无 Boss</th><td>415/552 · 75.18%</td><td>401/552 · 72.64%</td></tr>
+              <tr><th scope="row">平均城血差</th><td>+120.0</td><td>+109.6</td></tr>
+              <tr><th scope="row">狂热率</th><td>88/828 · 10.63%</td><td>95/828 · 11.47%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Brokk 重点对阵胜场">
+          <table>
+            <caption>重点对阵，均为 Brokk 胜场／总场次</caption>
+            <thead><tr><th scope="col">对手</th><th scope="col">v6 对照</th><th scope="col">v7 候选</th></tr></thead>
+            <tbody>
+              <tr class="outlier"><th scope="row">Lance</th><td>36/36</td><td>35/36</td></tr>
+              <tr class="outlier"><th scope="row">Huoqu</th><td>36/36</td><td>34/36</td></tr>
+              <tr><th scope="row">Freya</th><td>26/36</td><td>23/36</td></tr>
+              <tr><th scope="row">Draco</th><td>24/36</td><td>19/36</td></tr>
+              <tr><th scope="row">Tesla</th><td>17/36</td><td>13/36</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p>配对结果有 95 场从赢变输、70 场从输变赢，净少赢 25 场，胜率下降 <strong>3.02 个百分点</strong>。按对手分层、以左右换边为一组做配对重抽样，差值的 95% 区间约为 −5.80 到 −0.24 个百分点，仅反映本套场景的抽样不确定性。无 Boss 时仍有 72.64%，且对 Huoqu、Lance 仍接近全胜。</p>
+      <p class="callout"><strong>结论：暂不把 v7 当成收尾方案。</strong> 以 v6 为底稿，分别测试被动、主动技和配兵，再跑组合；保留 v7 作为血量方案参照。先看整体是否进入 65% 以内，再看无 Boss 和 Huoqu、Lance 的对阵是否改善。</p>
+      <p class="note">配对对照：<code>run_20261224_030849_6a00</code>；候选：<code>run_20261224_031320_b9d5</code>。本专项只测 Brokk，不能用来推断 24 位统帅的全局分布。</p>
+    </section>
+
+    <section class="metrics" aria-label="关键结果">
+      <article class="metric"><p>v6 · 统帅胜率在 35%–65%</p><strong>23 / 24</strong><p class="note">其中 18 位在 40%–60%，与 v5 持平</p></article>
+      <article class="metric"><p>v3 · 全套件狂热率最低</p><strong>7.95%</strong><p class="note">v6 为 13.04%，高 5.09 个百分点</p></article>
+      <article class="metric"><p>v6 · 固定配兵胜率跨度</p><strong>65 个百分点</strong><p class="note">均衡流 90%，骑兵突袭 25%</p></article>
+    </section>
+
+    <section id="rounds" class="panel">
+      <h2>01 · 七轮对比</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="七轮压测数据">
+        <table>
+          <caption>左胜率和狂热率取全套件；统帅指标仅取循环互测。跨度与相克极差的单位均为百分点。</caption>
+          <thead><tr><th scope="col">批次</th><th scope="col">场次</th><th scope="col">左胜率</th><th scope="col">狂热率</th><th scope="col">统帅胜率区间</th><th scope="col">跨度</th><th scope="col">40%–60%</th><th scope="col">35%–65%</th><th scope="col">平均相克极差</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">正式服基线</th><td>832</td><td>49.28%</td><td>23.80%</td><td>21.7%–76.1%</td><td>54.4</td><td>8/24</td><td>10/24</td><td>100.0</td></tr>
+            <tr><th scope="row">v1</th><td>7,908</td><td>49.94%</td><td>16.12%</td><td>23.5%–87.0%</td><td>63.5</td><td>10/24</td><td>18/24</td><td>75.8</td></tr>
+            <tr><th scope="row">v2</th><td>7,908</td><td>49.96%</td><td>11.19%</td><td>17.0%–83.5%</td><td>66.5</td><td>12/24</td><td>16/24</td><td>77.9</td></tr>
+            <tr><th scope="row">v3</th><td>7,908</td><td>49.62%</td><td class="best">7.95%</td><td>23.7%–75.0%</td><td>51.3</td><td>15/24</td><td>22/24</td><td>70.6</td></tr>
+            <tr><th scope="row">v4</th><td>7,908</td><td>49.72%</td><td>11.47%</td><td>30.7%–75.9%</td><td>45.2</td><td>15/24</td><td>22/24</td><td>69.4</td></tr>
+            <tr><th scope="row">v5</th><td>7,908</td><td>49.10%</td><td>13.88%</td><td>25.0%–80.4%</td><td>55.4</td><td class="best">18/24</td><td>20/24</td><td>67.7</td></tr>
+            <tr><th scope="row">v6</th><td>7,908</td><td>48.91%</td><td>13.04%</td><td>36.1%–73.5%</td><td class="best">37.4</td><td class="best">18/24</td><td class="best">23/24</td><td>65.0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ol class="rounds">
+        <li><strong>基线：</strong>锁定骑兵弱势、法师续航偏强和龙骑训练槽利用率低的问题。样本较小，适合用来发现问题。</li>
+        <li><strong>v1：</strong>移除保护罩、拆分牧师与术士后，狂热率下降，龙骑流回升；术士伤害过高、盾兵偏脆，统帅胜率跨度反而扩大。</li>
+        <li><strong>v2：</strong>削术士、补骑盾、调整巨魔和龙卷风，兵种面板指标有所修正，节奏继续加快；统帅胜率跨度却达到六轮实验之最。</li>
+        <li><strong>v3：</strong>回调术士、放慢弓手攻击、降低龙卷风上限并调整 9 位统帅，取得最快节奏；固定配兵仍是均衡流 90%、骑兵突袭 16.7%。</li>
+        <li><strong>v4：</strong>加入轻步兵后，统帅胜率跨度缩到 45.2 个百分点，窄区间人数没增加；狂热率回升，轻步兵零输出阵亡率达 52.9%。</li>
+        <li><strong>v5：</strong>提高步兵生存与机动、强化兵种相克，并为 24 位统帅配置特化配兵。40%–60% 区间新增 3 位，35%–65% 区间却少了 2 位，说明中段改善的同时，离群更严重。</li>
+        <li><strong>v6：</strong>只改 5 位统帅配置，宽区间多纳入 3 位，整体跨度较 v5 收窄约 18 个百分点；窄区间人数持平。狂热率略回落，仍明显高于 v3。</li>
+      </ol>
+      <p class="note">基线没有技能套件，统帅每位仅 46 场、每对 2 场；v1–v6 每位 460 场、每对 20 场。相克极差是每位统帅对不同对手的最高与最低胜率之差再取平均，受每对样本数影响，基线的 100.0 不宜直接与实验轮比较。跨轮种子不同，且多轮同时改多个参数，表中变化是方案级观察。</p>
+    </section>
+
+    <section id="commanders" class="panel">
+      <h2>02 · 统帅：优先验证 Brokk</h2>
+      <div class="split">
+        <div class="table-scroll" tabindex="0" role="region" aria-label="v6 调整的五位统帅">
+          <table>
+            <caption>v6 调整的 5 位统帅，每轮各 460 场</caption>
+            <thead><tr><th scope="col">统帅</th><th scope="col">v5</th><th scope="col">v6</th><th scope="col">v6 胜场</th></tr></thead>
+            <tbody>
+              <tr class="outlier"><th scope="row">Brokk</th><td>80.4%</td><td>73.5%</td><td>338</td></tr>
+              <tr><th scope="row">Grom</th><td>73.7%</td><td>64.6%</td><td>297</td></tr>
+              <tr><th scope="row">Gabriel</th><td>75.7%</td><td>59.3%</td><td>273</td></tr>
+              <tr><th scope="row">Leah</th><td>25.0%</td><td>51.5%</td><td>237</td></tr>
+              <tr><th scope="row">Kahn</th><td>35.9%</td><td>36.1%</td><td>166</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <p><strong>Brokk 仍是唯一超过 65% 的统帅。</strong> 他对 20/23 位对手胜率过半；对 Freya、Huoqu 各 20 胜 0 负，对 Draco、Tesla 则各 7 胜 13 负。强势覆盖面广，也保留了可打的对局。盾兵与巨魔减伤联动是优先排查的假设。</p>
+          <p><strong>Kahn 只多赢 1 场。</strong> 尚无足够证据说明微调改善了循环互测表现。他在固定均衡配兵、对手无统帅的技能测试里，开关主动技均为 5 胜 1 负。先复测专属配兵和具体对阵，再决定怎么改。</p>
+        </div>
+      </div>
+      <p class="note">单一对手的 20 场适合定位异常；0% 或 100% 不代表必输或必赢。技能测试每种条件各 6 场：Hawke 和 Clara 开主动技后各少赢 2 场，Jack 少赢 1 场；Huoqu 实为 4/6 → 6/6，原 Markdown 将他列为负收益属于误记。</p>
+      <details>
+        <summary>查看 v6 全部 24 位统帅胜率</summary>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="v6 全部统帅胜率">
+          <table>
+            <caption>每位 460 场，按胜率降序</caption>
+            <thead><tr><th scope="col">统帅</th><th scope="col">胜场</th><th scope="col">胜率</th></tr></thead>
+            <tbody>
+              <tr class="outlier"><th scope="row">brokk</th><td>338</td><td>73.5%</td></tr>
+              <tr><th scope="row">grom</th><td>297</td><td>64.6%</td></tr>
+              <tr><th scope="row">hawke</th><td>273</td><td>59.3%</td></tr>
+              <tr><th scope="row">gabriel</th><td>273</td><td>59.3%</td></tr>
+              <tr><th scope="row">zero</th><td>269</td><td>58.5%</td></tr>
+              <tr><th scope="row">jack</th><td>268</td><td>58.3%</td></tr>
+              <tr><th scope="row">clara</th><td>262</td><td>57.0%</td></tr>
+              <tr><th scope="row">liguang</th><td>247</td><td>53.7%</td></tr>
+              <tr><th scope="row">robin</th><td>246</td><td>53.5%</td></tr>
+              <tr><th scope="row">barton</th><td>241</td><td>52.4%</td></tr>
+              <tr><th scope="row">elsa</th><td>238</td><td>51.7%</td></tr>
+              <tr><th scope="row">leah</th><td>237</td><td>51.5%</td></tr>
+              <tr><th scope="row">tesla</th><td>228</td><td>49.6%</td></tr>
+              <tr><th scope="row">freya</th><td>215</td><td>46.7%</td></tr>
+              <tr><th scope="row">lance</th><td>210</td><td>45.7%</td></tr>
+              <tr><th scope="row">ug</th><td>205</td><td>44.6%</td></tr>
+              <tr><th scope="row">temur</th><td>198</td><td>43.0%</td></tr>
+              <tr><th scope="row">ares</th><td>194</td><td>42.2%</td></tr>
+              <tr><th scope="row">ignis</th><td>191</td><td>41.5%</td></tr>
+              <tr><th scope="row">huoqu</th><td>186</td><td>40.4%</td></tr>
+              <tr><th scope="row">vick</th><td>183</td><td>39.8%</td></tr>
+              <tr><th scope="row">draco</th><td>178</td><td>38.7%</td></tr>
+              <tr><th scope="row">merlin</th><td>176</td><td>38.3%</td></tr>
+              <tr><th scope="row">kahn</th><td>166</td><td>36.1%</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+
+    <section id="tempo" class="panel">
+      <h2>03 · 节奏：龙卷风仍是最突出的拖局场景</h2>
+      <div class="split">
+        <div class="table-scroll" tabindex="0" role="region" aria-label="v6 各天气狂热率和平均时长">
+          <table>
+            <caption>v6 统帅循环互测，各天气 920 场</caption>
+            <thead><tr><th scope="col">天气</th><th scope="col">平均时长（秒）</th><th scope="col">狂热率（&gt;120 秒）</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">晴天</th><td>84.9</td><td>6.4%</td></tr>
+              <tr><th scope="row">雨天</th><td>86.7</td><td>7.5%</td></tr>
+              <tr><th scope="row">雷暴</th><td>88.3</td><td>10.2%</td></tr>
+              <tr><th scope="row">流星雨</th><td>97.2</td><td>19.2%</td></tr>
+              <tr><th scope="row">暴雪</th><td>94.2</td><td>15.5%</td></tr>
+              <tr class="outlier"><th scope="row">龙卷风</th><td>110.1</td><td>35.8%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <p><strong>龙卷风优先，非龙卷风也要看。</strong> v3 的龙卷风对局为 101.6 秒、狂热率 24.7%；v6 回升至 110.1 秒、35.8%。排除龙卷风后，循环互测狂热率仍从 v3 的 6.26% 升至 v6 的 11.78%。</p>
+          <p><strong>Boss 时长须在同套件内对比。</strong> 循环互测里有 Boss 1,840 场、均时长 95.8 秒；无 Boss 3,680 场、92.4 秒。原文的无 Boss 88.1 秒混入其他套件。相同的有序对阵十轮均使用同一 Boss 开关，这个 3.4 秒差异还不能归因于 Boss 本身。</p>
+        </div>
+      </div>
+      <p class="note">v6 全套件左胜率为 48.91%；循环互测左胜 2,681、右胜 2,838、平 1 场，雷暴子组左胜率为 44.8%。全局看接近五五开，仍值得在相同天气、地形和 Boss 条件下做左右互换复核。</p>
+    </section>
+
+    <section id="compositions" class="panel">
+      <h2>04 · 流派与兵种：固定配兵失衡仍在</h2>
+      <div class="split">
+        <div>
+          <h3>v6 固定配兵胜率</h3>
+          <p class="note">无统帅；6 个固定配兵模板互测，共 180 局，每套模板出场 60 次。</p>
+          <ul class="chart">
+            <li class="risk-bar"><span>均衡流</span><span class="track" style="--value:90%" aria-hidden="true"></span><strong>90%</strong></li>
+            <li><span>龙骑流</span><span class="track" style="--value:60%" aria-hidden="true"></span><strong>60%</strong></li>
+            <li><span>重装推进</span><span class="track" style="--value:55%" aria-hidden="true"></span><strong>55%</strong></li>
+            <li><span>法系续航</span><span class="track" style="--value:40%" aria-hidden="true"></span><strong>40%</strong></li>
+            <li class="risk-bar"><span>箭雨流</span><span class="track" style="--value:30%" aria-hidden="true"></span><strong>30%</strong></li>
+            <li class="risk-bar"><span>骑兵突袭</span><span class="track" style="--value:25%" aria-hidden="true"></span><strong>25%</strong></li>
+          </ul>
+        </div>
+        <div>
+          <p><strong>先拆配兵，再改全局面板。</strong> 均衡流 54/60、骑兵突袭 15/60、箭雨流 18/60。在 v5 → v6 没有改这些模板或通用兵种参数的情况下，箭雨流从 28 胜变为 18 胜，说明独立随机种子下单轮结果会波动。优先验证模板比例、训练阻塞和交战对位。</p>
+          <p><strong>轻步兵改善但仍需验证定位。</strong> 零输出阵亡率从 v4 的 52.9% 降至 v6 的 46.3%；还需看它是否实际拦下骑兵、保护后排。牧师应按治疗与增益评价：伤害为零符合定位，每人口治疗量为 15.75。</p>
+          <p><strong>龙骑的低槽利用率不是单独加速训练的理由。</strong> 龙骑流槽利用率仅 29.8%，胜率却有 60%；要把人口占用、排队和实际战果一起看。</p>
+        </div>
+      </div>
+      <p class="callout">统帅互测评价的是「统帅＋特化配兵」；固定配兵互测评价的是预设模板。v6 在前一项领先，后一项仍有明显离群。两种结果都不等同于真人对局的流派胜率。</p>
+    </section>
+
+    <section id="validation" class="panel">
+      <h2>05 · 前轮验证建议</h2>
+      <ol class="next">
+        <li><strong>复用已完成的 Brokk 配对场景。</strong> 保持同一批种子、对手、天气、地形、Boss 和左右阵营。另按同一全量套件补跑正式服规则，分别报告全套件和循环互测。</li>
+        <li><strong>分开验证 Brokk 被动、主动与配兵。</strong> <a href="./index.html">压测台</a>提供四个 v8 模板，每组沿用原 828 场 v6 对照：被动减伤上限 24% → 16%；主动单个盾兵治疗 20 → 14；盾骑弓法龙配兵权重从 45/5/25/20/5 改为 35/10/25/25/5；以及三项组合。巨魔血量倍率均保持 v6 的 0.72。重点检查 Huoqu、Lance、无 Boss 子组以及 Draco、Tesla 的反制空间；候选通过专项后，再跑全量互测。</li>
+        <li><strong>检验 v8 观赏性整合。</strong> 以原 v8 组合作为对照，各跑 828 场 Brokk 对阵和 180 场晴天固定配兵。候选将自然龙卷风持续时长缩短 18%、轻步兵受击退速度降低 15%；Brokk 优先在至少两名可充分受治疗的盾兵聚集时放技能，保留敌军逼近城堡且没有存活巨魔时的紧急召唤；骑兵快攻的骑兵权重由 60 提至 70，箭雨的盾兵权重由 25 提至 35。分别看龙卷风子组的 P90 时长、轻步兵零输出阵亡率、Brokk 子组胜率，以及两套固定配兵的表现。整合对比衡量组合效果。</li>
+        <li><strong>单独做节奏实验。</strong> 在 v6 的同一批对局上分别测试天气效果与 Boss 开关。以 v3 的龙卷风 24.7% 狂热率为比较目标，同时检查非龙卷风与全套件狂热率是否改善。</li>
+        <li><strong>最后复核配兵与技能。</strong> 对均衡流、骑兵突袭、箭雨流做模板权重与训练队列消融；对 Kahn、Hawke、Clara、Jack 增加主动技开关配对样本，结合城血差、释放时机和赛况再决定是否改技能。</li>
+      </ol>
+      <details>
+        <summary>数据来源与批次 ID</summary>
+        <p>以 <a href="./BALANCE_REPORT.md">原始 Markdown 复盘</a>为变更记录，使用本地 SQLite 的 <code>runs</code>、<code>tasks</code> 和 <code>matches</code> 只读复核场次、胜率、狂热、天气与 Boss 口径。兵种及训练槽细项沿用原报告汇总。本报告未重新运行仿真。</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="压测批次标识">
+          <table>
+            <thead><tr><th scope="col">批次</th><th scope="col">Run ID</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">基线</th><td><code>run_20261223_234010_5d78</code></td></tr>
+              <tr><th scope="row">v1</th><td><code>run_20261224_010337_b33d</code></td></tr>
+              <tr><th scope="row">v2</th><td><code>run_20261224_012507_eb5d</code></td></tr>
+              <tr><th scope="row">v3</th><td><code>run_20261224_014543_7495</code></td></tr>
+              <tr><th scope="row">v4</th><td><code>run_20261224_015657_a47c</code></td></tr>
+              <tr><th scope="row">v5</th><td><code>run_20261224_021905_7a74</code></td></tr>
+              <tr><th scope="row">v6</th><td><code>run_20261224_023850_faed</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  </main>
+  <footer class="wrap"><a href="./index.html">返回平衡性压测台</a></footer>
+</body>
+</html>

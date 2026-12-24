@@ -59,6 +59,8 @@ const WEATHER_LABELS = {
   [WeatherKind.MeteorShower]: { text: '陨石雨 · 爆炸', cls: 'meteor', title: '点击切换天气 (Shift+T) · 随机陨石爆炸' },
   [WeatherKind.Snow]: { text: '大雪 · 降攻速', cls: 'snow', title: '点击切换天气 (Shift+T) · 降低双方攻击速度' },
   [WeatherKind.Tornado]: { text: '龙卷风 · 旋涡', cls: 'tornado', title: '点击切换天气 (Shift+T) · 随机龙卷范围伤害' },
+  [WeatherKind.Dragon]: { text: '巨龙来袭', cls: 'dragon', title: '点击切换天气 (Shift+T) · 巨龙加入战场' },
+  [WeatherKind.Earthquake]: { text: '地动山摇 · 地形剧变', cls: 'earthquake', title: '点击切换天气 (Shift+T) · 地形随机剧变' },
 };
 
 const CAMERA_PRESETS = [

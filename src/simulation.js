@@ -261,7 +261,7 @@ function clampCol(x) {
 }
 
 function createTornadoFlight() {
-  return { slot: -1, lift: 0, carry: 0, drift: 0, fallSpeed: 0, dragonHeld: false, dropSpeed: 0, dragonCarrier: 0,
+  return { slot: -1, lift: 0, carry: 0, drift: 0, fallSpeed: 0, dragonHeld: false, dropSpeed: 0, dragonCarrier: 0, bossSwoop: 0,
     standThrow: createStandThrow() };
 }
 
@@ -282,6 +282,7 @@ function createDragonState(hp = 220, alive = false) {
   return {
     alive, x: 200, y: 82, vx: -44, laneOffset: 0, bobPhase: 0, hp, maxHp: hp,
     fireTimer: 2.4, fireFlash: 0, hurtFlash: 0, grabPhase: 'idle', grabTimer: 5, grabSerial: -1,
+    swoopPhase: 'idle', swoopTimer: 9, swoopX: 200, swoopLane: 0,
   };
 }
 
@@ -783,6 +784,7 @@ export class ArcherSim {
     this.bannerTimer = 0.0;
     this.bannerText = '';
     this.shakeFrames = 0;
+    this.earthquake = null; // { from, to, profile, t, dur } 地动山摇地形动画
 
     this.autoStrategy = [true, true];
     this.autoRecruit = [true, true];
@@ -1157,7 +1159,8 @@ export class ArcherSim {
         key === '_customReworkCfg' ||
         key === 'commanderSpecOverrides' ||
         key === 'experimentalFormationRoleOrders' ||
-        key === '_prevReload'
+        key === '_prevReload' ||
+        key === 'earthquake'
       ) continue;
       state[key] = value;
     }
@@ -1724,8 +1727,18 @@ export class ArcherSim {
     const selected = TERRAIN_PROFILES.findIndex(([id]) => id === sandboxTerrain);
     const kind = selected >= 0 ? selected : this._nextRand() % TERRAIN_PROFILES.length;
     this.terrainProfile = sandboxTerrain === 'flat' ? 'flat' : TERRAIN_PROFILES[kind][0];
-    const phase = this._randUnit() * 1.5;
+    this.earthquake = null;
+    if (sandboxTerrain === 'flat') {
+      this.terrainY.fill(242);
+    } else {
+      this._buildTerrainKind(this.terrainY, kind, this._randUnit() * 1.5, (this._nextRand() & 1) === 1);
+    }
+    this.terrainBaseline.set(this.terrainY);
+    this.terrainVersion++;
+  }
 
+  // 按地形 profile 生成高度到 out（含镜像、城堡边缘找平与平滑）
+  _buildTerrainKind(out, kind, phase, mirror) {
     for (let x = 0; x < GAME_WIDTH; x++) {
       let h = 242.0;
       const nx = x / GAME_WIDTH;
@@ -1799,34 +1812,71 @@ export class ArcherSim {
         + Math.sin(nx * Math.PI * 17 - phase * 2) * 3.2;
       if (kind < 5) h += fade * fade * (3 - 2 * fade) * hills;
       // Increase the relief of generated profiles while keeping the flat sandbox level.
-      let iy = Math.round(sandboxTerrain === 'flat' ? 242 : 218 + (h - 218) * 1.28);
+      let iy = Math.round(218 + (h - 218) * 1.28);
       if (iy < 140) iy = 140;
       if (iy > 272) iy = 272;
-      this.terrainY[x] = iy;
+      out[x] = iy;
     }
 
-    if (this._nextRand() & 1) {
+    if (mirror) {
       for (let x = 0; x < GAME_WIDTH / 2; x++) {
-        const old = this.terrainY[x];
-        this.terrainY[x] = this.terrainY[GAME_WIDTH - 1 - x];
-        this.terrainY[GAME_WIDTH - 1 - x] = old;
+        const old = out[x];
+        out[x] = out[GAME_WIDTH - 1 - x];
+        out[GAME_WIDTH - 1 - x] = old;
       }
     }
     const pad = CASTLE_HALF_WIDTH * 2 + 2;
-    this.terrainY.fill(this.terrainY[pad], 0, pad);
-    this.terrainY.fill(this.terrainY[GAME_WIDTH-1-pad], GAME_WIDTH-pad);
-    this._smoothTerrain();
-    this.terrainBaseline.set(this.terrainY);
-    this.terrainVersion++;
+    out.fill(out[pad], 0, pad);
+    out.fill(out[GAME_WIDTH-1-pad], GAME_WIDTH-pad);
+    this._smoothTerrain(out);
   }
 
-  _smoothTerrain() {
+  _startEarthquake() {
+    const cur = TERRAIN_PROFILES.findIndex(([id]) => id === this.terrainProfile);
+    const candidates = TERRAIN_PROFILES.map((_, i) => i).filter(i => i !== cur);
+    const kind = candidates[this._nextRand() % candidates.length];
+    const target = new Int16Array(GAME_WIDTH);
+    this._buildTerrainKind(target, kind, this._randUnit() * 1.5, (this._nextRand() & 1) === 1);
+    this.earthquake = {
+      from: Int16Array.from(this.terrainY),
+      to: target,
+      profile: TERRAIN_PROFILES[kind][0],
+      t: 0.0,
+      dur: 3.2,
+    };
+    this.shakeFrames = 8;
+    this._emit('earthquake', { phase: 'start' });
+  }
+
+  _updateEarthquake(dt) {
+    const q = this.earthquake;
+    if (!q) return;
+    q.t = Math.min(q.dur, q.t + dt);
+    const raw = q.t / q.dur;
+    const k = raw * raw * (3 - 2 * raw); // smoothstep
+    const from = q.from, to = q.to;
+    for (let x = 0; x < GAME_WIDTH; x++) {
+      this.terrainY[x] = Math.round(from[x] + (to[x] - from[x]) * k);
+    }
+    this.terrainVersion++;
+    this.shakeFrames = Math.max(this.shakeFrames, 3);
+    if (q.t >= q.dur) {
+      this.terrainY.set(to);
+      this.terrainProfile = q.profile;
+      this.terrainBaseline.set(to);
+      this.earthquake = null;
+      this.shakeFrames = 6;
+      this._emit('earthquake', { phase: 'end' });
+    }
+  }
+
+  _smoothTerrain(arr = this.terrainY) {
     const maxSlope = 2;
     for (let x = 1; x < GAME_WIDTH; x++) {
-      this.terrainY[x] = Math.max(this.terrainY[x], this.terrainY[x - 1] - maxSlope);
+      arr[x] = Math.max(arr[x], arr[x - 1] - maxSlope);
     }
     for (let x = GAME_WIDTH - 2; x >= 0; x--) {
-      this.terrainY[x] = Math.max(this.terrainY[x], this.terrainY[x + 1] - maxSlope);
+      arr[x] = Math.max(arr[x], arr[x + 1] - maxSlope);
     }
   }
 
@@ -1977,7 +2027,7 @@ export class ArcherSim {
 
     const bossMode = this.sandboxConfig?.boss || 'auto';
     if (bossMode === 'on' || (bossMode === 'auto' && roundNum % 3 === 0)) {
-      const hp = Math.min(360, 200 + roundNum * 15);
+      const hp = 12000; // boss 血量 12000
       this.dragon = createDragonState(hp, true);
     } else this.dragon = createDragonState();
 
@@ -4069,6 +4119,22 @@ export class ArcherSim {
     }
   }
 
+  _damageDragonBoss(damage, attackerSide, x, y) {
+    const dragon = this.dragon;
+    if (!dragon.alive) return;
+    this._damageObject(dragon, damage, attackerSide, x, y);
+    dragon.hurtFlash = 0.22;
+    if (dragon.hp === 0) {
+      dragon.alive = false;
+      this.roundStats[attackerSide === 0 || attackerSide === 1 ? attackerSide : 0].kills++;
+      if (attackerSide === 0) this._addScore(500);
+      this._addParticles(dragon.x, dragon.y, 18);
+      this._addPopup(dragon.x, dragon.y - 12.0, '巨龙击杀!');
+      this._showBanner('巨龙已斩!', 1.3);
+      this._emit('explosion', { x: dragon.x, y: dragon.y, dragonBoss: true });
+    }
+  }
+
   _updateDragonRider(a, opponents, isLeft, regroup, dt, order) {
     a.riderGrabCooldown = Math.max(0, a.riderGrabCooldown - dt);
     const side = isLeft ? 0 : 1;
@@ -4080,18 +4146,21 @@ export class ArcherSim {
     }
     let target = this._chooseTarget(a, opponents, regroup, a.forcedDive);
     const airTarget = Boolean(target && target.role === Role.DragonRider);
+    // 有 boss 时优先集火 boss（仅非空战目标时接管，避免与敌方龙骑士空战冲突）
+    const bossPriority = !airTarget && this.dragon.alive;
     if (airTarget && this.isStrategyActive(side, Strategy.AirControl)) {
       a.reloadTimer -= dt * 0.3;
     }
     const cityX = this.getCastleX(!isLeft);
     const siegeCity =
       !airTarget &&
+      !bossPriority &&
       this.battleTime >= FEVER_TIME + 30.0 &&
       (Math.abs(cityX - a.x) <= BASE_RANGE[4] ||
         (this.battleTime >= FEVER_TIME + 60.0 && (!target || Math.abs(target.x - a.x) > 45.0)));
     if (siegeCity) target = null;
 
-    const targetX = target ? target.x : cityX;
+    const targetX = bossPriority ? this.dragon.x : target ? target.x : cityX;
     const dx = targetX - a.x;
     const distance = Math.abs(dx);
     a.facing = dx >= 0.0 ? 1 : -1;
@@ -4108,8 +4177,8 @@ export class ArcherSim {
 
     if (a.flightPhase === FlightPhase.Cruise) {
       const oldX = a.x;
-      const range = airTarget ? DRAGON_AIR_RANGE : BASE_RANGE[Role.DragonRider];
-      if (retreating || (guarding && this._isRallyingUnit(a, side) && !airTarget)) {
+      const range = airTarget || bossPriority ? DRAGON_AIR_RANGE : BASE_RANGE[Role.DragonRider];
+      if (retreating || (guarding && this._isRallyingUnit(a, side) && !airTarget && !bossPriority)) {
         const destination = retreating ? (isLeft ? 74.0 : 326.0) : a.targetX;
         const direction = destination >= a.x ? 1.0 : -1.0;
         const speed = dragonSpeed * (retreating ? 1.15 : 1.0) + direction * windVelocity;
@@ -4118,7 +4187,7 @@ export class ArcherSim {
       } else if (!guarding && distance > range) {
         const velocity = a.facing * dragonSpeed + windVelocity;
         a.x = Math.max(42.0, Math.min(358.0, a.x + velocity * dt));
-      } else if (!guarding && airTarget && distance < DRAGON_AIR_STANDOFF) {
+      } else if (!guarding && (airTarget || bossPriority) && distance < DRAGON_AIR_STANDOFF) {
         const away = dx > 0.0 ? -1.0 : dx < 0.0 ? 1.0 : (isLeft ? -1.0 : 1.0);
         const velocity = away * dragonSpeed * 0.7 + windVelocity;
         a.x = Math.max(42.0, Math.min(358.0, a.x + velocity * dt));
@@ -4126,7 +4195,7 @@ export class ArcherSim {
       a.vx = (a.x - oldX) / Math.max(0.001, dt);
       a.groundY = this._unitGroundY(a);
       a.flightY += Math.max(-65.0 * dt, Math.min(65.0 * dt, cruiseY - a.flightY));
-      if (!retreating && (!guarding || target) && Math.abs(targetX - a.x) <= range && a.reloadTimer <= 0.0 && !airTarget) {
+      if (!retreating && !bossPriority && (!guarding || target) && Math.abs(targetX - a.x) <= range && a.reloadTimer <= 0.0 && !airTarget) {
         if (!guarding && a.riderGrabCooldown === 0 && target && this._dragonCanGrab(target) && Math.abs(target.x - a.x) <= 60) {
           a.flightPhase = FlightPhase.GrabDive;
           a.flightTimer = 2;
@@ -4249,6 +4318,27 @@ export class ArcherSim {
       if (!target.alive) {
         onDragonAirKill(this, a);
       }
+    } else if (!retreating && bossPriority && a.reloadTimer <= 0.0 && Math.abs(this.dragon.x - a.x) <= DRAGON_AIR_RANGE) {
+      // 集火 boss：直接喷射伤害 boss 本体
+      a.facing = this.dragon.x >= a.x ? 1 : -1;
+      a.effectX = this.dragon.x;
+      a.effectY = this.dragon.y;
+      a.effectLaneOffset = this.dragon.laneOffset;
+      a.attackFlash = 0.55;
+      const bossDamage = Math.floor(
+        (this._unitAttackDamage(a, DRAGON_AIR_DAMAGE) * damagePercent + 50) / 100
+      );
+      this._damageDragonBoss(bossDamage, side, this.dragon.x, this.dragon.y);
+      this._emit('dragon_fire', {
+        side,
+        rider: true,
+        air: true,
+        x: this.dragon.x,
+        y: this.dragon.y,
+        laneOffset: this.dragon.laneOffset,
+        radius: 14,
+      });
+      a.reloadTimer = ATTACK_INTERVAL[4];
     }
   }
 
@@ -5360,19 +5450,10 @@ export class ArcherSim {
         ) {
           ar.active = false;
           const ddmg = ar.kind === ArrowKind.Boulder ? 65 : ar.kind === ArrowKind.Fire ? 34 : 24;
-          this._damageObject(this.dragon, ddmg, ar.fromLeft ? 0 : 1, ar.x, ar.y);
-          this.dragon.hurtFlash = 0.22;
+          this._damageDragonBoss(ddmg, ar.fromLeft ? 0 : 1, ar.x, ar.y);
           this._addParticles(ar.x, ar.y, ar.kind === ArrowKind.Boulder ? 14 : 6);
           if (ar.fromLeft) this._addScore(25);
-          if (this.dragon.hp === 0) {
-            this.dragon.alive = false;
-            this.roundStats[ar.fromLeft ? 0 : 1].kills++;
-            if (ar.fromLeft) this._addScore(500);
-            this._addParticles(this.dragon.x, this.dragon.y, 18);
-            this._addPopup(this.dragon.x, this.dragon.y - 12.0, '巨龙击杀!');
-            this._showBanner('巨龙已斩!', 1.3);
-            this._emit('explosion', { x: this.dragon.x, y: this.dragon.y, dragonBoss: true });
-          } else if (this.sfxHitCd <= 0.0) {
+          if (this.dragon.alive && this.sfxHitCd <= 0.0) {
             this._emit('hit', { x: ar.x, y: ar.y, dragonBoss: true });
             this.sfxHitCd = 0.11;
           }
@@ -5687,6 +5768,7 @@ export class ArcherSim {
     dragon.fireFlash = Math.max(0, dragon.fireFlash - dt);
     dragon.bobPhase += dt * 3.4;
     dragon.grabTimer -= dt;
+    if (this._updateDragonSwoop(dt)) return;
     if (dragon.grabPhase !== 'idle' || dragon.grabTimer <= 0) {
       if (this._updateDragonGrab(dt)) return;
     }
@@ -5855,6 +5937,85 @@ export class ArcherSim {
       creditEnemy && !unit.leftSide, false, false, false, creditEnemy);
   }
 
+  _findDragonSwoopCluster() {
+    const troops = [...this.leftTeam, ...this.rightTeam];
+    const crowd = troops.filter(unit => this._dragonCanGrab(unit));
+    let best = null;
+    for (const unit of crowd) {
+      let score = 0;
+      for (const other of crowd) {
+        if (Math.abs(other.x - unit.x) <= 46 && Math.abs(other.laneOffset - unit.laneOffset) <= 13) score++;
+      }
+      if (score >= 4 && (!best || score > best.score)) best = { score, x: unit.x, laneOffset: unit.laneOffset, groundY: unit.groundY };
+    }
+    return best;
+  }
+
+  _updateDragonSwoop(dt) {
+    const dragon = this.dragon;
+    dragon.swoopTimer -= dt;
+    if (dragon.swoopPhase === 'idle') {
+      if (dragon.swoopTimer > 0) return false;
+      const cluster = this._findDragonSwoopCluster();
+      if (!cluster) {
+        dragon.swoopTimer = 2.0;
+        return false;
+      }
+      Object.assign(dragon, { swoopPhase: 'dive', swoopX: cluster.x, swoopLane: cluster.laneOffset });
+      dragon.vx = cluster.x >= dragon.x ? Math.abs(dragon.vx) : -Math.abs(dragon.vx);
+      return true;
+    }
+
+    const targetY = this.terrainY[clampCol(dragon.swoopX)] - 26;
+    const dx = dragon.swoopX - dragon.x;
+    const dy = targetY - dragon.y;
+    dragon.x += Math.max(-150 * dt, Math.min(150 * dt, dx));
+    dragon.y += Math.max(-150 * dt, Math.min(150 * dt, dy));
+    dragon.laneOffset += (dragon.swoopLane - dragon.laneOffset) * Math.min(1, dt * 5);
+    if (Math.abs(dx) > 6 || Math.abs(dy) > 5) return true;
+
+    // 触发冲击：范围内单位全部被卷上天空（直线升起后坠落，无龙卷风特效）
+    dragon.swoopPhase = 'idle';
+    dragon.swoopTimer = 10 + this._randUnit() * 5;
+    dragon.fireFlash = 0.5;
+    const radius = 72, laneRadius = 24; // 范围比龙卷风大 150%
+    const troops = [...this.leftTeam, ...this.rightTeam];
+    let launched = 0;
+    for (const victim of troops) {
+      if (!this._dragonCanGrab(victim)) continue;
+      const distance = Math.hypot((victim.x - dragon.swoopX) / radius, (victim.laneOffset - dragon.swoopLane) / laneRadius);
+      if (distance > 1) continue;
+      this._damageUnit(victim, Math.round(24 - 10 * distance), false, false, false, false, false);
+      if (!victim.alive || victim.garrisonSlot >= 0 || victim.tornado.lift > 0) continue;
+      const flight = victim.tornado;
+      flight.slot = -1;
+      flight.carry = 0;
+      flight.bossSwoop = 1.15;
+      flight.lift = 0.01;
+      flight.fallSpeed = 0;
+      flight.dropSpeed = 0;
+      flight.dragonHeld = false;
+      flight.dragonCarrier = 0;
+      victim.knockbackTimer = 0;
+      victim.blastLiftTimer = 0;
+      victim.drawing = false;
+      victim.chargeDistance = 0;
+      victim.thrownToCastle = false;
+      this._emit('dragon_grab', { x: victim.x, y: victim.groundY - 12, laneOffset: victim.laneOffset, rider: false });
+      launched++;
+    }
+    if (launched > 0) {
+      this._addPopup(dragon.swoopX, this.terrainY[clampCol(dragon.swoopX)] - 46, `俯冲卷起 ×${launched}`);
+    }
+    this._emit('dragon_swoop', {
+      side: -1, boss: true, x: dragon.swoopX, y: this.terrainY[clampCol(dragon.swoopX)],
+      laneOffset: dragon.swoopLane, radius, laneRadius,
+      sourceX: dragon.x, sourceY: dragon.y, sourceLane: dragon.laneOffset,
+      launched, tornado: false,
+    });
+    return true;
+  }
+
   _updateDragonGrab(dt) {
     const dragon = this.dragon;
     const troops = [...this.leftTeam, ...this.rightTeam];
@@ -5925,14 +6086,26 @@ export class ArcherSim {
     else if (weather === WeatherKind.MeteorShower) this._showBanner('陨石雨降临! 随机爆炸', 1.3);
     else if (weather === WeatherKind.Snow) this._showBanner('大雪纷飞! 双方攻速降低', 1.2);
     else if (weather === WeatherKind.Tornado) this._showBanner('龙卷风来袭！小心被卷上天空', 1.3);
+    else if (weather === WeatherKind.Dragon) this._showBanner('巨龙来袭！巨龙已加入战场', 1.6);
+    else if (weather === WeatherKind.Earthquake) this._showBanner('地动山摇！地形剧变', 1.6);
     if (weather === WeatherKind.Rain || weather === WeatherKind.Storm) {
       this._emit('rain', {});
+    }
+    if (weather === WeatherKind.Earthquake) this._startEarthquake();
+    if (weather === WeatherKind.Dragon && !this.dragon.alive) {
+      const hp = 12000; // boss 血量 12000（巨龙来袭天气入场同值）
+      this.dragon = createDragonState(hp, true);
+      this._addPopup(this.dragon.x, this.dragon.y - 14, '巨龙降临');
+      this._emit('explosion', { x: this.dragon.x, y: this.dragon.y, dragonBoss: true });
     }
   }
 
   _pickRandomWeather(currentWeather = -1) {
     if (this._randUnit() < 0.4) return WeatherKind.Clear;
-    const candidates = WEATHER_KINDS.filter(weather => weather !== WeatherKind.Clear && weather !== currentWeather);
+    const candidates = WEATHER_KINDS.filter(weather =>
+      weather !== WeatherKind.Clear &&
+      weather !== currentWeather &&
+      !(weather === WeatherKind.Dragon && this.dragon.alive));
     return candidates[this._nextRand() % candidates.length];
   }
 
@@ -5953,6 +6126,7 @@ export class ArcherSim {
   }
 
   _updateWeather(dt) {
+    this._updateEarthquake(dt);
     this.weatherTimer -= dt;
     if (this.weatherTimer <= 0.0 && !(this.sandboxConfig && this.sandboxConfig.weather >= 0)) {
       this.weatherTimer = 14.0 + this._randUnit() * 6.0;
@@ -6202,6 +6376,14 @@ export class ArcherSim {
           unit.laneOffset += flight.drift;
           flight.drift = 0;
         }
+        continue;
+      }
+      if (flight.bossSwoop > 0) {
+        // boss 俯冲卷起：直线升空，随后自由落体
+        flight.bossSwoop -= dt;
+        const maxLift = unit.role === Role.DragonRider ? 52 : 120;
+        flight.lift = Math.min(maxLift, flight.lift + 110 * dt);
+        if (flight.bossSwoop <= 0) flight.fallSpeed = 28;
         continue;
       }
       const vortex = this.tornadoes[flight.slot];

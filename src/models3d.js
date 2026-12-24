@@ -5269,6 +5269,7 @@ export function createDragonBoss() {
   const group = new THREE.Group();
   const root = new THREE.Group();
   group.add(root);
+  root.scale.setScalar(1.8); // boss 视觉放大 180%
 
   const bodyMat = voxelMat(PALETTE.enderBody, { tex: 'enderScales', rx: 2, ry: 2, roughness: 0.9 });
   const bodyAltMat = voxelMat(PALETTE.enderBodyAlt, { roughness: 0.92 });

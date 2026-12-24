@@ -342,6 +342,8 @@ export const WeatherKind = Object.freeze({
   MeteorShower: 3,
   Snow: 4,
   Tornado: 6,
+  Dragon: 7, // 巨龙来袭：boss 以天气形式入场
+  Earthquake: 8, // 地动山摇：地形随机剧变
 });
 
 export const WEATHER_KINDS = Object.freeze(Object.values(WeatherKind));

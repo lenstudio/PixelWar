@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PixelWar · 一键压测</title>
+  <link rel="stylesheet" href="./balance.css?v=1798069024" />
+  <script type="importmap">
+    {
+      "imports": {
+        "./balance-page.js": "./balance-page.js?v=1798087445",
+        "./suites.js": "./suites.js?v=1798087713",
+        "./rework-config.js": "./rework-config.js?v=1798088990",
+        "../src/balance-rules.js": "../src/balance-rules.js?v=1798090728",
+        "../src/constants.js": "../src/constants.js?v=1798090724",
+        "../src/commanders.js": "../src/commanders.js?v=1798049869"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <h1 id="auto-title">PixelWar · 一键压测</h1>
+        <div id="auto-subtitle" class="subtitle">自动跑完阵法对照、阵法实验和首轮专项</div>
+      </div>
+      <a href="./index.html">返回压测台</a>
+    </header>
+
+    <section class="card">
+      <div class="controls-row">
+        <button id="btn-auto-start" type="button" class="primary" disabled>开始全部测试</button>
+        <button id="btn-pause" type="button" disabled>暂停</button>
+        <label class="inline">并发线程 <input id="worker-count" type="number" min="1" max="16" value="4" /></label>
+      </div>
+      <p class="hint">对局在浏览器中运行。关闭页面会停止计算；用同一浏览器重新打开后，点击「继续压测」可接着跑。</p>
+      <div class="controls-row">
+        <progress id="auto-progress" value="0" max="1" aria-label="全部压测进度"></progress>
+        <span id="auto-count" class="mono"></span>
+        <span id="net-pill-text" class="hint" role="status"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">批次</th><th scope="col">进度</th><th scope="col">报告</th></tr></thead>
+          <tbody id="auto-run-list"></tbody>
+        </table>
+      </div>
+      <details>
+        <summary>运行日志</summary>
+        <div id="log-box" class="log-box"></div>
+      </details>
+      <p><a id="auto-plan-link" href="./auto-test.html?plan=counterplay">打开反制专项复测</a> · <a href="./balance-review.html#counterplay-plan">查看测试方案</a></p>
+    </section>
+  </main>
+  <script type="module">import './balance-page.js';</script>
+</body>
+</html>
