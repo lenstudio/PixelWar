@@ -191,6 +191,7 @@ export class GameAudio {
     this._bgmEl = null;
     this._bgmIdx = -1;
     this._lastPlayed = new Map();
+    this._rateLimits = { ...RATE_LIMIT_MS };
   }
 
   _ensureContext() {
@@ -269,6 +270,24 @@ export class GameAudio {
     if (!ctx) return;
     this._loading = true;
 
+    // Load admin-managed bindings (assets/sfx/bindings.json) to override
+    // the built-in SFX_CONFIG and rate limits. Falls back to defaults.
+    let config = SFX_CONFIG;
+    try {
+      const res = await fetch(sfxUrl('bindings.json') + '?t=' + Date.now());
+      if (res.ok) {
+        const bindings = await res.json();
+        if (bindings && typeof bindings === 'object') {
+          if (bindings.sfx && typeof bindings.sfx === 'object') {
+            config = { ...SFX_CONFIG, ...bindings.sfx };
+          }
+          if (bindings.rateLimits && typeof bindings.rateLimits === 'object') {
+            this._rateLimits = { ...this._rateLimits, ...bindings.rateLimits };
+          }
+        }
+      }
+    } catch (e) { /* keep defaults */ }
+
     const urlPromises = new Map();
     const fetchDecode = (url) => {
       if (!urlPromises.has(url)) {
@@ -283,7 +302,7 @@ export class GameAudio {
       return urlPromises.get(url);
     };
 
-    const entries = Object.entries(SFX_CONFIG);
+    const entries = Object.entries(config);
     await Promise.all(
       entries.map(async ([name, cfg]) => {
         const list = Array.isArray(cfg.urls) ? cfg.urls : [cfg.url];
@@ -515,7 +534,7 @@ export class GameAudio {
     if (!cfg) return;
 
     const nowMs = performance.now();
-    const minInterval = RATE_LIMIT_MS[type] || 50;
+    const minInterval = this._rateLimits[type] || 50;
     const prev = this._lastPlayed.get(type) || 0;
     if (nowMs - prev < minInterval) return;
     this._lastPlayed.set(type, nowMs);

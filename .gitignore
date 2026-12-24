@@ -19,3 +19,5 @@ Desktop.ini
 # Dependencies
 node_modules/
 balance-lab/data/
+admin-sfx.php
+assets/sfx/bindings-backup/

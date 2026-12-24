@@ -1,0 +1,40 @@
+{
+  "rateLimits": {
+    "arrow_release": 60, "arrow_draw": 95, "hit": 55, "headshot": 85,
+    "shield_block": 70, "hoofbeat": 360, "charge_shout": 1400, "explosion": 85,
+    "crater": 120, "thunder": 450, "lightning": 260, "heal": 160, "ward": 180,
+    "strategy": 180, "catapult_fire": 200, "dragon_fire": 220, "unit_die": 80,
+    "castle_hit": 110, "round_win": 800, "game_over": 800, "volley_boost": 240,
+    "castle_fire_rain": 240, "gust_shift": 240, "rain": 4000, "magic_cast": 150,
+    "element_impact": 200, "troll_attack": 2800
+  },
+  "sfx": {
+    "arrow_draw":    { "urls": ["./assets/sfx/arrow_draw.mp3"], "gain": 0.45, "jitter": 0.06 },
+    "arrow_release": { "urls": ["./assets/sfx/arrow_release_1.mp3", "./assets/sfx/arrow_release_2.mp3", "./assets/sfx/arrow_release_3.mp3", "./assets/sfx/arrow_release_4.mp3"], "gain": 0.65, "jitter": 0.08 },
+    "hit":           { "urls": ["./assets/sfx/hit.mp3"], "gain": 0.72, "jitter": 0.08 },
+    "headshot":      { "urls": ["./assets/sfx/headshot.mp3"], "gain": 0.80, "jitter": 0.04 },
+    "shield_block":  { "urls": ["./assets/sfx/shield_block_1.mp3", "./assets/sfx/shield_block_2.mp3", "./assets/sfx/shield_block_3.mp3"], "gain": 0.85, "jitter": 0.07 },
+    "hoofbeat":      { "urls": ["./assets/sfx/hoofbeat.mp3"], "gain": 0.56, "jitter": 0.08 },
+    "charge_shout":  { "urls": ["./assets/sfx/charge_shout.mp3"], "gain": 0.55, "jitter": 0.06 },
+    "explosion":     { "urls": ["./assets/sfx/explosion_1.mp3", "./assets/sfx/explosion_2.mp3", "./assets/sfx/explosion_3.mp3", "./assets/sfx/explosion_4.mp3"], "gain": 0.90, "jitter": 0.05 },
+    "crater":        { "urls": ["./assets/sfx/crater_1.mp3", "./assets/sfx/crater_2.mp3", "./assets/sfx/crater_3.mp3", "./assets/sfx/crater_4.mp3"], "gain": 0.78, "jitter": 0.04 },
+    "thunder":       { "urls": ["./assets/sfx/thunder.mp3"], "gain": 0.75, "jitter": 0.03 },
+    "lightning":     { "urls": ["./assets/sfx/lightning.mp3"], "gain": 0.82, "jitter": 0.04 },
+    "heal":          { "urls": ["./assets/sfx/heal.mp3"], "gain": 0.62, "jitter": 0.03 },
+    "ward":          { "urls": ["./assets/sfx/ward.mp3"], "gain": 0.60, "jitter": 0.03 },
+    "strategy":      { "urls": ["./assets/sfx/strategy.mp3"], "gain": 0.58, "jitter": 0.04 },
+    "catapult_fire": { "urls": ["./assets/sfx/catapult_fire.mp3"], "gain": 0.82, "jitter": 0.04 },
+    "dragon_fire":   { "urls": ["./assets/sfx/dragon_fire.mp3"], "gain": 0.78, "jitter": 0.03 },
+    "unit_die":      { "urls": ["./assets/sfx/unit_die_1.mp3", "./assets/sfx/unit_die_2.mp3", "./assets/sfx/unit_die_3.mp3", "./assets/sfx/unit_die_4.mp3", "./assets/sfx/unit_die_5.mp3"], "gain": 0.48, "jitter": 0.08 },
+    "castle_hit":    { "urls": ["./assets/sfx/explosion_1.mp3", "./assets/sfx/explosion_2.mp3", "./assets/sfx/explosion_3.mp3", "./assets/sfx/explosion_4.mp3"], "gain": 0.86, "jitter": 0.04 },
+    "round_win":     { "urls": ["./assets/sfx/round_win.mp3"], "gain": 0.72, "jitter": 0.00 },
+    "game_over":     { "urls": ["./assets/sfx/game_over.mp3"], "gain": 0.82, "jitter": 0.00 },
+    "volley_boost":  { "urls": ["./assets/sfx/volley_boost.mp3"], "gain": 0.65, "jitter": 0.05 },
+    "castle_fire_rain": { "urls": ["./assets/sfx/volley_boost.mp3"], "gain": 0.72, "jitter": 0.05 },
+    "gust_shift":    { "urls": ["./assets/sfx/gust_shift.mp3", "./assets/sfx/gust_shift_1.mp3", "./assets/sfx/gust_shift_2.mp3"], "gain": 0.52, "jitter": 0.04 },
+    "rain":          { "urls": ["./assets/sfx/rain_1.mp3", "./assets/sfx/rain_2.mp3"], "gain": 0.45, "jitter": 0.03 },
+    "magic_cast":    { "urls": ["./assets/sfx/magic_cast.mp3"], "gain": 0.62, "jitter": 0.05 },
+    "element_impact": { "urls": ["./assets/sfx/element_impact.mp3"], "gain": 0.68, "jitter": 0.05 },
+    "troll_attack":  { "urls": ["./assets/sfx/troll_attack.mp3"], "gain": 0.76, "jitter": 0.04 }
+  }
+}
