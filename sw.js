@@ -1,8 +1,5 @@
-// Keep this version in sync with the versioned stylesheet/module URLs in index.html.
 const CACHE_PREFIX = 'archer-duel-3d-assets-';
-const APP_VERSION = '202612231350';
-const CACHE_NAME = `${CACHE_PREFIX}v${APP_VERSION}`;
-const AUDIO_VERSION = '202612221811';
+const CACHE_NAME = `${CACHE_PREFIX}live`;
 const SCOPE = self.registration.scope;
 const INDEX = new URL('./index.html', SCOPE).href;
 
@@ -20,10 +17,11 @@ const CORE_SHELL = [
   './assets/fonts/noto-sans-sc-700-1.woff2',
   './assets/fonts/noto-sans-sc-700-2.woff2',
   './assets/fonts/noto-sans-sc-700-3.woff2',
+  './assets/fonts/noto-sans-sc-hud.woff2',
   './assets/vendor/three/three.module.min.js',
   './assets/vendor/three/addons/controls/OrbitControls.js',
-  ...['audio.js', 'constants.js', 'icons.js', 'main.js', 'models3d.js', 'scene3d.js',
-    'simulation.js', 'ui.js', 'vfx3d.js', 'styles.css'].map((file) => `./src/${file}?v=${APP_VERSION}`),
+  ...['audio.js', 'balance-rules.js', 'commanders.js', 'commander-ai.js', 'commander-avatars3d.js', 'commander-castles3d.js', 'commander-runtime.js', 'constants.js', 'icons.js', 'main.js', 'models3d.js', 'scene3d.js',
+    'simulation.js', 'ui.js', 'vfx3d.js', 'styles.css'].map((file) => `./src/${file}`),
 ];
 
 const OFFLINE_AUDIO = [
@@ -33,7 +31,7 @@ const OFFLINE_AUDIO = [
   'crater_1', 'crater_2', 'crater_3', 'crater_4', 'thunder', 'lightning', 'heal',
   'ward', 'strategy', 'catapult_fire', 'dragon_fire', 'unit_die', 'round_win',
   'game_over', 'volley_boost', 'gust_shift',
-].map((name) => `./assets/sfx/${name}.mp3?v=${AUDIO_VERSION}`);
+].map((name) => `./assets/sfx/${name}.mp3`);
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -100,13 +98,34 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || !request.url.startsWith(SCOPE)) return;
   const url = new URL(request.url);
   const relative = url.pathname.slice(new URL(SCOPE).pathname.length);
-  if (request.mode === 'navigate' && (relative === '' || relative === 'index.html')) {
-    // The HTML and versioned code are installed together, including on offline launches.
-    event.respondWith(caches.open(CACHE_NAME).then(async (cache) =>
-      await cache.match(INDEX) || fetch(request)));
+  if (request.mode === 'navigate' && (relative === '' || relative === 'index.html' || relative === 'commanders.html')) {
+    const targetUrl = relative === 'commanders.html' ? request.url : INDEX;
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const response = await fetch(targetUrl, { cache: 'no-cache' });
+        if (response.ok) await cache.put(targetUrl, response.clone());
+        return response;
+      } catch {
+        return await cache.match(targetUrl) || Response.error();
+      }
+    })());
     return;
   }
-  if (!(relative.startsWith('assets/') || relative.startsWith('src/') || relative === 'manifest.webmanifest')) return;
+  if (relative.startsWith('src/') || relative === 'manifest.webmanifest') {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const response = await fetch(request.url, { cache: 'no-cache' });
+        if (response.ok) await cache.put(request.url, response.clone());
+        return response;
+      } catch {
+        return await cache.match(request.url) || Response.error();
+      }
+    })());
+    return;
+  }
+  if (!relative.startsWith('assets/')) return;
 
   const cacheWork = [];
   const responsePromise = (async () => {
