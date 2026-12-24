@@ -3262,7 +3262,7 @@ export class ArcherSim {
       score[1] = contact && bow >= 2 ? 15 + 4 * bow + 2 * foe[3] : 0;
       score[2] =
         contact && shield >= 2 && (foe[2] >= 2 || foe[1] >= 2)
-          ? 11 + 2 * shield + 2 * foe[2] + foe[1]
+          ? 24 + 2 * shield + 2 * foe[2] + foe[1]
           : 0;
       score[3] =
         attack && contact && cav >= 1 && (cav >= 2 || foe[0] >= 1)
@@ -3271,29 +3271,29 @@ export class ArcherSim {
       score[4] = mage >= 1 && injured >= 2 ? 17 + 4 * mage + 3 * injured : 0;
       score[5] =
         contact && mage >= 1
-          ? 22 + 5 * mage + 4 * foe[4] + ((side === 0 ? this.rightCatapult : this.leftCatapult).alive ? 5 : 0)
+          ? 36 + 5 * mage + 4 * foe[4] + ((side === 0 ? this.rightCatapult : this.leftCatapult).alive ? 8 : 0)
           : 0;
       score[6] =
         attack && contact && dragonCount >= 1
-          ? 28 + 11 * dragonCount + 2 * (foe[1] + foe[3])
+          ? 44 + 11 * dragonCount + 2 * (foe[1] + foe[3])
           : 0;
       if (this.weather === WeatherKind.Rain || this.weather === WeatherKind.Storm) {
         score[6] *= this.weather === WeatherKind.Storm ? 0.65 : 0.8;
       }
       score[7] =
-        dragonCount >= 1 && foe[4] >= 1 && contact ? 23 + 8 * dragonCount + 8 * foe[4] : 0;
+        dragonCount >= 1 && (foe[4] >= 1 || contact) ? 44 + 8 * dragonCount + 8 * foe[4] : 0;
       score[8] =
         this._trainingCount(side) >= 2 && mobile <= 10 && this.reservePopulation[side] >= 8.0
           ? 30 + 2 * (10 - mobile)
           : 0;
-      score[9] = nearby >= 2 ? 20 + 5 * nearby + (this.castleMaxHp[side] - this.castleHp[side]) * 0.08 : 0;
+      score[9] = nearby >= 2 ? 42 + 5 * nearby + (this.castleMaxHp[side] - this.castleHp[side]) * 0.08 : 0;
       score[10] = injured >= 3 ? 11 + 4 * injured : 0;
       score[11] = attack && contact && mobile >= 8 ? 24 + 2 * mobile : 0;
 
       const headwind = this.wind * (side === 0 ? 1.0 : -1.0) < -0.1;
       score[12] =
         contact && (dragonCount >= 1 || foe[4] >= 1 || bow >= 3)
-          ? 20 + 4 * dragonCount + 4 * foe[4] + 2 * bow + (headwind ? 8 : 0)
+          ? 30 + 4 * dragonCount + 4 * foe[4] + 2 * bow + (headwind ? 8 : 0)
           : 0;
 
       let readyBows = 0;
@@ -3346,9 +3346,13 @@ export class ArcherSim {
       if (ambushSlots && contact) score[Strategy.Ambush] = foe[2] + foe[3] >= 3 ? 27 + 3 * (foe[2] + foe[3]) : 0;
 
       // 拒马：敌方骑兵多或敌方铁骑生效时
-      score[Strategy.Stakes] = contact && foe[1] >= 2 ? 24 + 5 * foe[1] : 0;
+      score[Strategy.Stakes] = contact && foe[1] >= 2 ? 40 + 6 * foe[1] : 0;
       // 龙枪：敌方龙骑在场
-      score[Strategy.DragonHarpoon] = contact && (bow >= 2 || mage >= 1) && foe[4] >= 1 ? 26 + 10 * foe[4] : 0;
+      score[Strategy.DragonHarpoon] = (bow >= 2 || mage >= 1) && foe[4] >= 1 ? 46 + 10 * foe[4] : 0;
+      // 修城：城堡受损且无工匠在场
+      const castleMissing = this.castleMaxHp[side] - this.castleHp[side];
+      score[Strategy.Repair] = castleMissing >= this.castleMaxHp[side] * 0.15 && !team.some(u => u.alive && u.isCraftsman) && this._trollSlot(side)
+        ? 50 + Math.min(20, castleMissing * 0.1) : 0;
       // 火墙：中场附近敌方地面部队密集
       let midFoes = 0;
       for (let i = 0; i < TEAM_SIZE; i++) {
@@ -3414,7 +3418,9 @@ export class ArcherSim {
       for (let i = 0; i < STRATEGY_COUNT; i++) {
         if (this.strategyTimer[side][i] > 0.0 || score[i] <= 0) continue;
         const recent = Math.max(0.0, 1.0 - (this.battleTime - this.strategyLastUsed[side][i]) / 22.0);
-        const value = score[i] - STRATEGY_COST[i] * 0.12 - recent * 24.0 + this._randUnit() * 4.0;
+        // 本局从未用过的指令加新鲜度加权，保证 AI 会轮换使用全部谋略
+        const fresh = this.strategyLastUsed[side][i] < -50.0 ? 14.0 : 0.0;
+        const value = score[i] - STRATEGY_COST[i] * 0.12 - recent * 24.0 + fresh + this._randUnit() * 4.0;
         if (this.strategyPoints[side] >= STRATEGY_COST[i]) {
           if (value > bestScore) {
             bestScore = value;
