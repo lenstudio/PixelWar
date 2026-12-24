@@ -18,6 +18,7 @@ const BGM_PLAYLIST = [
   sfxUrl('bgm_5.mp3'),
   sfxUrl('bgm_6.mp3'),
   sfxUrl('bgm_7.mp3'),
+  sfxUrl('bgm_8.mp3'),
 ];
 const SFX_MAX_GAIN = 0.92;
 const DEFAULT_SFX_VOLUME = 1.0;
@@ -47,6 +48,10 @@ const RATE_LIMIT_MS = {
   volley_boost: 240,
   castle_fire_rain: 240,
   gust_shift: 240,
+  rain: 4000,
+  magic_cast: 150,
+  element_impact: 200,
+  troll_attack: 2800,
 };
 
 const EXPLOSION_POOL = [
@@ -70,7 +75,15 @@ const SFX_CONFIG = {
   },
   hit:           { url: sfxUrl('hit.mp3'),           gain: 0.72, jitter: 0.08 },
   headshot:      { url: sfxUrl('headshot.mp3'),      gain: 0.80, jitter: 0.04 },
-  shield_block:  { url: sfxUrl('shield_block.mp3'),  gain: 0.85, jitter: 0.07 },
+  shield_block:  {
+    urls: [
+      sfxUrl('shield_block_1.mp3'),
+      sfxUrl('shield_block_2.mp3'),
+      sfxUrl('shield_block_3.mp3'),
+    ],
+    gain: 0.85,
+    jitter: 0.07,
+  },
   hoofbeat:      { url: sfxUrl('hoofbeat.mp3'),      gain: 0.56, jitter: 0.08 },
   charge_shout:  { url: sfxUrl('charge_shout.mp3'),  gain: 0.55, jitter: 0.06 },
   explosion:     { urls: EXPLOSION_POOL,             gain: 0.90, jitter: 0.05 },
@@ -91,13 +104,42 @@ const SFX_CONFIG = {
   strategy:      { url: sfxUrl('strategy.mp3'),      gain: 0.58, jitter: 0.04 },
   catapult_fire: { url: sfxUrl('catapult_fire.mp3'), gain: 0.82, jitter: 0.04 },
   dragon_fire:   { url: sfxUrl('dragon_fire.mp3'),   gain: 0.78, jitter: 0.03 },
-  unit_die:      { url: sfxUrl('unit_die.mp3'),      gain: 0.48, jitter: 0.08 },
+  unit_die:      {
+    urls: [
+      sfxUrl('unit_die_1.mp3'),
+      sfxUrl('unit_die_2.mp3'),
+      sfxUrl('unit_die_3.mp3'),
+      sfxUrl('unit_die_4.mp3'),
+      sfxUrl('unit_die_5.mp3'),
+    ],
+    gain: 0.48,
+    jitter: 0.08,
+  },
   castle_hit:    { urls: EXPLOSION_POOL,             gain: 0.86, jitter: 0.04 },
   round_win:     { url: sfxUrl('round_win.mp3'),     gain: 0.72, jitter: 0.00 },
   game_over:     { url: sfxUrl('game_over.mp3'),     gain: 0.82, jitter: 0.00 },
   volley_boost:  { url: sfxUrl('volley_boost.mp3'),  gain: 0.65, jitter: 0.05 },
   castle_fire_rain: { url: sfxUrl('volley_boost.mp3'), gain: 0.72, jitter: 0.05 },
-  gust_shift:    { url: sfxUrl('gust_shift.mp3'),    gain: 0.52, jitter: 0.04 },
+  gust_shift:    {
+    urls: [
+      sfxUrl('gust_shift.mp3'),
+      sfxUrl('gust_shift_1.mp3'),
+      sfxUrl('gust_shift_2.mp3'),
+    ],
+    gain: 0.52,
+    jitter: 0.04,
+  },
+  rain:          {
+    urls: [
+      sfxUrl('rain_1.mp3'),
+      sfxUrl('rain_2.mp3'),
+    ],
+    gain: 0.45,
+    jitter: 0.03,
+  },
+  magic_cast:    { url: sfxUrl('magic_cast.mp3'),    gain: 0.62, jitter: 0.05 },
+  element_impact: { url: sfxUrl('element_impact.mp3'), gain: 0.68, jitter: 0.05 },
+  troll_attack:  { url: sfxUrl('troll_attack.mp3'),  gain: 0.76, jitter: 0.04 },
 };
 
 const COMMANDER_SKILL_SFX = {

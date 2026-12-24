@@ -4925,7 +4925,7 @@ export class ArcherSim {
         a.attackFlash = 0.45;
         a.trollRockCooldown = 2.8;
         this._addPopup(a.x, a.groundY - 48.0, '巨石投掷');
-        this._emit('catapult_fire', { side, x: sx, y: sy });
+        this._emit('troll_attack', { side, x: sx, y: sy });
       }
 
       if (
@@ -5924,6 +5924,9 @@ export class ArcherSim {
     else if (weather === WeatherKind.MeteorShower) this._showBanner('陨石雨降临! 随机爆炸', 1.3);
     else if (weather === WeatherKind.Snow) this._showBanner('大雪纷飞! 双方攻速降低', 1.2);
     else if (weather === WeatherKind.Tornado) this._showBanner('龙卷风来袭！小心被卷上天空', 1.3);
+    if (weather === WeatherKind.Rain || weather === WeatherKind.Storm) {
+      this._emit('rain', {});
+    }
   }
 
   _pickRandomWeather(currentWeather = -1) {

@@ -26,11 +26,11 @@ const CORE_SHELL = [
 
 const OFFLINE_AUDIO = [
   'arrow_draw', 'arrow_release_1', 'arrow_release_2', 'arrow_release_3', 'arrow_release_4',
-  'hit', 'headshot', 'shield_block', 'hoofbeat', 'charge_shout',
+  'hit', 'headshot', 'shield_block_1', 'shield_block_2', 'shield_block_3', 'hoofbeat', 'charge_shout',
   'explosion_1', 'explosion_2', 'explosion_3', 'explosion_4',
   'crater_1', 'crater_2', 'crater_3', 'crater_4', 'thunder', 'lightning', 'heal',
-  'ward', 'strategy', 'catapult_fire', 'dragon_fire', 'unit_die', 'round_win',
-  'game_over', 'volley_boost', 'gust_shift',
+  'ward', 'strategy', 'catapult_fire', 'dragon_fire', 'unit_die_1', 'unit_die_2', 'unit_die_3', 'unit_die_4', 'unit_die_5', 'round_win',
+  'game_over', 'volley_boost', 'gust_shift', 'gust_shift_1', 'gust_shift_2', 'rain_1', 'rain_2', 'magic_cast', 'element_impact', 'troll_attack',
 ].map((name) => `./assets/sfx/${name}.mp3`);
 
 self.addEventListener('install', (event) => {
