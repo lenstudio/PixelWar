@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1117" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
+  <title>统帅图鉴 · PixelWar 像素攻城</title>
+  <link rel="stylesheet" href="./src/commanders.css?v=1798092798" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./assets/vendor/three/three.module.min.js",
+        "three/addons/": "./assets/vendor/three/addons/",
+        "./src/commanders.js": "./src/commanders.js?v=1798049869",
+        "./src/commander-avatars3d.js": "./src/commander-avatars3d.js?v=1798091657",
+        "./src/constants.js": "./src/constants.js?v=1798090724",
+        "./src/icons.js": "./src/icons.js?v=1798090741",
+        "./src/commander-ai.js": "./src/commander-ai.js?v=1798090951",
+        "./src/commander-runtime.js": "./src/commander-runtime.js?v=1798090951",
+        "./src/balance-rules.js": "./src/balance-rules.js?v=1798090728"
+      }
+    }
+  </script>
+  <link rel="modulepreload" href="./assets/vendor/three/three.module.min.js" />
+</head>
+<body>
+  <div class="codex-shell">
+    <header class="codex-header">
+      <div>
+        <span class="codex-brand-kicker">PIXELWAR · COMMANDERS CODEX</span>
+        <h1 class="codex-title">统帅图鉴 · 二十四位预设领主</h1>
+        <p class="codex-subtitle">
+          收录 7 大兵种（盾 / 步 / 骑 / 弓 / 术 / 牧 / 龙）、5 大流派、24 位预设统帅。展示内容已同步正式服 v8 整合规则的兵种配比、前排与法系分工、训练时间、冷却与伤害倍率。
+        </p>
+      </div>
+      <div class="codex-header-actions">
+        <span class="codex-stat-chip">7 ROLES · 5 FACTIONS · 24 LORDS</span>
+        <a class="codex-back-btn" href="./index.html">← 返回战场</a>
+      </div>
+    </header>
+
+    <details class="roles-overview-panel" id="roles-overview-panel" open>
+      <summary class="roles-overview-summary">
+        <span>七兵种基础参数与相克（v8 现行规则）</span>
+        <span class="roles-overview-hint">盾 · 步 · 骑 · 弓 · 术 · 牧 · 龙</span>
+      </summary>
+      <div id="roles-overview-grid" class="roles-overview-grid"></div>
+    </details>
+
+    <section class="codex-toolbar" aria-label="统帅筛选">
+      <div class="toolbar-row">
+        <div id="faction-filters" class="filter-group"></div>
+        <div class="search-wrap">
+          <input id="search-input" class="search-input" type="search" placeholder="搜索名号、兵种、技能或特化…" autocomplete="off" />
+          <span id="result-count" class="result-count"></span>
+        </div>
+      </div>
+      <div class="toolbar-row">
+        <div id="role-filters" class="filter-group"></div>
+        <div id="element-filters" class="filter-group"></div>
+      </div>
+    </section>
+
+    <main id="commanders-grid" class="commanders-grid" aria-live="polite"></main>
+  </div>
+
+  <dialog id="commander-profile" class="commander-profile" aria-labelledby="profile-name">
+    <div class="profile-topbar">
+      <span>统帅档案</span>
+      <button type="button" id="profile-close" class="profile-close" autofocus>关闭 ESC</button>
+    </div>
+    <div id="profile-layout" class="profile-layout"></div>
+  </dialog>
+
+  <script type="module" src="./src/commanders-page.js?v=1798092783"></script>
+</body>
+</html>
