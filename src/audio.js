@@ -325,6 +325,12 @@ export class GameAudio {
 
     this._loading = false;
     this._loaded = this._buffers.size > 0;
+
+    // Replay a missed opening rumble once buffers are actually ready.
+    if (this._pendingRumble) {
+      this._pendingRumble = false;
+      this.handleEvent('earth_rumble', {});
+    }
   }
 
   unlock() {
@@ -335,10 +341,6 @@ export class GameAudio {
     }
     this._preloadAll();
     this._syncBgmPlayback();
-    if (this._pendingRumble) {
-      this._pendingRumble = false;
-      setTimeout(() => this.handleEvent('earth_rumble', {}), 350);
-    }
   }
 
   isMuted() {
