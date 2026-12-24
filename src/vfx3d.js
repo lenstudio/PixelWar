@@ -1884,6 +1884,11 @@ export class VfxSystem3D {
     } else if (type === 'crater') {
       const r = Math.max(2.6, (payload.radius ?? 24) * 0.18);
       this.spawnCrater(wx, getGroundY(wx, wz), wz, r, false);
+    } else if (type === 'dragon_slayer') {
+      // 屠龙觉醒：金色光环 + 金色火花
+      this.spawnWardRing(wx, wy + 0.2, wz, 0xfbbf24, 3.0, { duration: 0.85, angle: Math.PI / 4, spin: 0.8 });
+      this._spawnSparks(wx, wy + 0.4, wz, SPARK_COLORS.critical, { count: 8, speed: 6.5, lift: 3.5, life: 0.7, gravity: 2 });
+      this.spawnIconParticles(wx, wy + 0.9, wz, 'enchant', 4, { colorHex: 0xfef3c7, spread: 1.6, scale: 0.72, vyBase: 1.2, duration: 0.8 });
     } else if (type === 'dragon_swoop') {
       const sx = gameToWorldX(payload.sourceX), sy = gameToWorldY(payload.sourceY), sz = laneToWorldZ(payload.sourceLane);
       const groundY = getGroundY(wx, wz);
@@ -1953,13 +1958,6 @@ export class VfxSystem3D {
     } else if (type === 'lightning') {
       this._lastLightningTimer = sim?.lightningTimer ?? 0.25;
       this.spawnThunderbolt(wx, getGroundY(wx, wz), wz, 0x38bdf8);
-    } else if (type === 'earthquake' && payload.phase === 'start') {
-      // 地动山摇：沿战场随机喷起尘土
-      for (let i = 0; i < 6; i++) {
-        const ex = (Math.random() - 0.5) * 88;
-        const ez = (Math.random() - 0.5) * 14;
-        this.spawnExplosion(ex, getGroundY(ex, ez) + 0.4, ez, 3.6, 0x92703c, {});
-      }
     } else if (type === 'explosion') {
       const r = Math.max(3.2, (payload.radius ?? 28) * 0.22);
       this.spawnExplosion(wx, wy + 0.35, wz, r, payload.boulder ? 0xf97316 : 0xfb923c, { isBoulder: !!payload.boulder });

@@ -494,6 +494,12 @@ function resetUnit(u) {
   u.leftSide = true;
   u.garrisonSlot = -1;
   u.isTroll = false;
+  u.isCraftsman = false;
+  u.isAmbush = false;
+  u.ambushTimer = 0.0;
+  u.repairDone = 0.0;
+  u.repairInterrupt = 0.0;
+  u.repairPopupCd = 0.0;
   u.blastLiftDuration = 0.42;
   u.thrownToCastle = false;
   u.thrownFromLeft = true;
@@ -690,7 +696,6 @@ export class ArcherSim {
     this.castleHp = [CASTLE_MAX_HP, CASTLE_MAX_HP];
     this.castleMaxHp = [CASTLE_MAX_HP, CASTLE_MAX_HP];
     this.castleLevel = [1, 1];
-    this._enemyIntruded = [false, false];
     this.unitLevel = [1, 1];
     this.roundStats = createRoundStats();
     this.manualOrder = ['auto', 'auto'];
@@ -1538,6 +1543,11 @@ export class ArcherSim {
     else if (activeCount >= 2) reason = '战术已满';
     else if (strategyId === Strategy.SummonTroll && this.battleTime < 180.0) reason = "开局 3 分钟后才能召唤巨魔";
     else if (strategyId === Strategy.SummonTroll && !this._trollSlot(side)) reason = '没有空余出战位置';
+    else if (strategyId === Strategy.Repair && this.castleHp[side] >= this.castleMaxHp[side]) reason = '城堡完好无损';
+    else if (strategyId === Strategy.Repair && (side === 0 ? this.leftTeam : this.rightTeam).some((u) => u.alive && u.isCraftsman)) reason = '工匠已在场';
+    else if (strategyId === Strategy.Repair && !this._trollSlot(side)) reason = '没有空余出战位置';
+    else if (strategyId === Strategy.RainDance && this.weather === WeatherKind.Rain) reason = '已经在下雨了';
+    else if (strategyId === Strategy.Ambush && !this._ambushSlots(side)) reason = '出战位置不足（需3个）';
     else if (this.strategyPoints[side] < STRATEGY_COST[strategyId]) reason = `需要 ${STRATEGY_COST[strategyId]} 战术点`;
     return { canCast: !reason, cooldown, active, reason };
   }
@@ -2000,7 +2010,7 @@ export class ArcherSim {
     const side = team === this.leftTeam ? 0 : 1;
     let used = 0;
     for (let i = 0; i < TEAM_SIZE; i++) {
-      if (team[i].alive && !team[i].isTroll) used += this._roleCost(side, team[i].role);
+      if (team[i].alive && !team[i].isTroll && !team[i].isAmbush) used += this._roleCost(side, team[i].role);
     }
     return used;
   }
@@ -2690,6 +2700,10 @@ export class ArcherSim {
     const index = strategy;
     if (!this.getStrategyStatus(side, index).canCast) return false;
     if (strategy === Strategy.SummonTroll && !this._summonTroll(side)) return false;
+    if (strategy === Strategy.Repair && !this._summonCraftsman(side)) return false;
+    if (strategy === Strategy.Ambush && !this._summonAmbush(side)) return false;
+
+    if (strategy === Strategy.RainDance) this._castRainDance(side);
 
     this.strategyPoints[side] -= STRATEGY_COST[index];
     this.strategyTimer[side][index] = STRATEGY_DURATION[index];
@@ -2738,20 +2752,6 @@ export class ArcherSim {
     return true;
   }
 
-  _updateIntruderFlags() {
-    const prev = this._enemyIntruded;
-    let l = false, r = false;
-    for (const team of [this.leftTeam, this.rightTeam]) {
-      for (const u of team) {
-        if (!u || !u.alive || u.spectating || u.garrisonSlot >= 0) continue;
-        if (u.x < GAME_WIDTH / 2) l = true; else r = true;
-      }
-    }
-    this._enemyIntruded = [l, r];
-    if (!prev[0] && l) this._showBanner('敌军压境！', 1.5);
-    if (!prev[1] && r) this._showBanner('敌军压境！', 1.5);
-  }
-
   _attackRate(a, againstCastle = false) {
     const side = a.leftSide ? 0 : 1;
     let rate = 1.0;
@@ -2759,8 +2759,6 @@ export class ArcherSim {
     if (a.role === Role.Bow && this.isStrategyActive(side, Strategy.StrongBow)) rate *= 1.3;
     if (a.garrisonSlot >= 0) {
       rate *= 1 + (this.castleLevel[side] - 1) * 0.12;
-      if (this.castleHp[side] < this.castleMaxHp[side] * 0.5 &&
-          this._enemyIntruded && this._enemyIntruded[side]) rate *= 4.0;
       if (this.isStrategyActive(side, Strategy.Fortify)) rate *= 1.25;
     }
     if (this.commanderState[side].bloodRageTimer <= 0) {
@@ -2847,6 +2845,110 @@ export class ArcherSim {
     this._applyTrollReworkHp(slot);
     this._addPopup(slot.x, slot.groundY - 40.0, '巨魔降临');
     return true;
+  }
+
+  _summonCraftsman(side) {
+    const isLeft = side === 0;
+    const slot = this._trollSlot(side);
+    if (!slot) return false;
+    const spawnX = this.getCastleX(isLeft) + (isLeft ? 14.0 : -14.0);
+    this._initializeUnit(slot, Role.Infantry, isLeft, spawnX);
+    slot.isCraftsman = true;
+    const hp = 220;
+    slot.hp = hp;
+    slot.maxHp = hp;
+    slot.laneOffset = 0;
+    slot.repairDone = 0.0;
+    slot.repairInterrupt = 0.0;
+    slot.repairPopupCd = 0.0;
+    slot.deployDust = 0.6;
+    slot.reloadTimer = 1e9;
+    this._addPopup(slot.x, slot.groundY - 34.0, '工匠出动');
+    this._addParticles(slot.x, slot.groundY - 8.0, 6);
+    return true;
+  }
+
+  // 祈雨：切换为雨天并浇灭全场灼烧
+  _castRainDance(side) {
+    this.cycleWeather(WeatherKind.Rain);
+    for (const team of [this.leftTeam, this.rightTeam]) {
+      for (let i = 0; i < TEAM_SIZE; i++) {
+        team[i].burnTicks = 0;
+        team[i].burnTickTimer = 0.0;
+      }
+    }
+    const cx = this.getCastleX(side === 0);
+    this._addPopup(cx, this.terrainY[clampCol(cx)] - 60.0, '祈雨');
+    this._emit('rain', {});
+  }
+
+  _ambushSlots(side) {
+    const team = side === 0 ? this.leftTeam : this.rightTeam;
+    const slots = [];
+    for (let i = CASTLE_GUARD_COUNT; i < TEAM_SIZE && slots.length < 3; i++) {
+      if (!team[i].alive) slots.push(team[i]);
+    }
+    return slots.length === 3 ? slots : null;
+  }
+
+  // 伏兵：敌方阵后杀出 3 名不占人口的轻骑，15 秒后撤离
+  _summonAmbush(side) {
+    const isLeft = side === 0;
+    const slots = this._ambushSlots(side);
+    if (!slots) return false;
+    const spawnX = isLeft ? 262.0 : GAME_WIDTH - 262.0;
+    const lanes = [-14.0, 0.0, 14.0];
+    for (let k = 0; k < 3; k++) {
+      const slot = slots[k];
+      this._initializeUnit(slot, Role.Cavalry, isLeft, spawnX);
+      slot.isAmbush = true;
+      slot.ambushTimer = 15.0;
+      slot.laneOffset = lanes[k];
+      slot.deployDust = 0.7;
+      slot.reloadTimer = 0.3 + 0.1 * k;
+      slot.chargeCooldown = 0.0;
+    }
+    this._addPopup(spawnX, this.terrainY[clampCol(spawnX)] - 14.0, '伏兵杀出！');
+    this._emit('charge_shout', { side, mass: true, x: spawnX });
+    return true;
+  }
+
+  _updateCraftsman(a, isLeft, dt) {
+    a.drawing = false;
+    a.chargeDistance = 0.0;
+    const side = isLeft ? 0 : 1;
+    const standX = this.getCastleX(isLeft) + (isLeft ? 10.0 : -10.0);
+    a.facing = isLeft ? 1 : -1;
+    a.repairPopupCd = Math.max(0.0, a.repairPopupCd - dt);
+    if (a.repairInterrupt > 0.0) {
+      a.repairInterrupt = Math.max(0.0, a.repairInterrupt - dt);
+      return;
+    }
+    if (Math.abs(a.x - standX) > 2.0) {
+      const dir = Math.sign(standX - a.x) || 1.0;
+      this._moveGroundUnit(a, a.x + dir * 22.0 * dt);
+      a.groundY = this._unitGroundY(a);
+      return;
+    }
+    if (this.castleHp[side] >= this.castleMaxHp[side] || a.repairDone >= 80.0) {
+      this._loseUnit(a, false);
+      this._addPopup(a.x, this._hitY(a) - 14.0, '完工');
+      return;
+    }
+    const heal = Math.min(
+      4.0 * dt,
+      this.castleMaxHp[side] - this.castleHp[side],
+      80.0 - a.repairDone
+    );
+    if (heal <= 0.0) return;
+    this.castleHp[side] = Math.min(this.castleMaxHp[side], this.castleHp[side] + heal);
+    a.repairDone += heal;
+    a.attackFlash = 0.22;
+    if (a.repairPopupCd <= 0.0) {
+      a.repairPopupCd = 1.0;
+      this._addPopup(a.x, this._hitY(a) - 16.0, '+4');
+      this._addParticles(a.x + (isLeft ? 6 : -6), a.groundY - 14.0, 3);
+    }
   }
 
   _launchUnitToCastle(victim, fromLeft, highArc = false) {
@@ -3198,6 +3300,16 @@ export class ArcherSim {
         && this.battleTime - this.strategyLastUsed[side][troll] >= 28;
       if (canSummon) score[troll] = (saveForTroll ? 79 : 43) + Math.min(12, groundFoes * 2);
 
+      // 祈雨：敌方火矢生效或己方多人灼烧时价值最高
+      const burning = team.filter(u => u.alive && u.burnTicks > 0).length;
+      score[Strategy.RainDance] = this.weather === WeatherKind.Rain ? 0
+        : this.isStrategyActive(enemySide, Strategy.FireArrow) ? 88 + 3 * burning
+        : burning >= 2 ? 38 + 4 * burning : 0;
+
+      // 伏兵：敌方后排（弓/法）越多越值，需 3 个空位
+      const ambushSlots = this._ambushSlots(side);
+      if (ambushSlots && contact) score[Strategy.Ambush] = foe[2] + foe[3] >= 3 ? 27 + 3 * (foe[2] + foe[3]) : 0;
+
       const style = this.formation[side];
       const cmdPreferred = getPreferredStrategies(this, side);
       const preferredList = cmdPreferred && cmdPreferred.length > 0 ? cmdPreferred : PREFERRED_STRATEGIES[style];
@@ -3514,6 +3626,10 @@ export class ArcherSim {
         t.hurtFlash = 0.22;
         this._addParticles(t.x, this._hitY(t), 3);
         if (fromLeft) this._addScore(t.hp > 0 ? 15 : 50);
+        if (t.isCraftsman && t.hp > 0) {
+          t.repairInterrupt = 1.0;
+          this._addPopup(t.x, this._hitY(t) - 12.0, '中断');
+        }
         if (t.hp === 0) {
           if (!onBeforeUnitDeath(this, t)) {
             this._loseUnit(t, creditKill);
@@ -3608,6 +3724,10 @@ export class ArcherSim {
     t.hurtFlash = 0.22;
     this._addParticles(t.x, this._hitY(t), 3);
     if (fromLeft) this._addScore(t.hp > 0 ? 15 : headshot ? 100 : 50);
+    if (t.isCraftsman && t.hp > 0) {
+      t.repairInterrupt = 1.0;
+      this._addPopup(t.x, this._hitY(t) - 12.0, '中断');
+    }
 
     if (t.hp === 0) {
       if (!onBeforeUnitDeath(this, t)) {
@@ -4109,11 +4229,19 @@ export class ArcherSim {
       if (attackerSide === 0 || attackerSide === 1) {
         this._addScore(500);
         this.dragonSlayerBuff = { side: attackerSide, timer: 90 };
-        this._showBanner(`屠龙者觉醒！${attackerSide === 0 ? '蓝方' : '红方'}全军 攻击+15% 攻速+10%`, 2.0);
+        this._showBanner(`巨龙已斩！${attackerSide === 0 ? '蓝方' : '红方'}龙血觉醒：全军 攻击+15% 攻速+10%`, 2.4);
+        // 全军金色光环特效
+        for (const team of [this.leftTeam, this.rightTeam]) for (const u of team) {
+          if (!u.alive || u.garrisonSlot >= 0) continue;
+          if ((u.leftSide ? 0 : 1) !== attackerSide) continue;
+          if (u.tornado.lift > 0) continue;
+          this._emit('dragon_slayer', { x: u.x, y: u.groundY, laneOffset: u.laneOffset });
+        }
+      } else {
+        this._showBanner('巨龙已斩!', 1.3);
       }
       this._addParticles(dragon.x, dragon.y, 18);
       this._addPopup(dragon.x, dragon.y - 12.0, '巨龙击杀!');
-      this._showBanner('巨龙已斩!', 1.3);
       this._emit('explosion', { x: dragon.x, y: dragon.y, dragonBoss: true });
     }
   }
@@ -4464,6 +4592,20 @@ export class ArcherSim {
       if (a.role === Role.DragonRider) {
         this._updateDragonRider(a, opponents, isLeft, regroup, dt, order);
         continue;
+      }
+
+      if (a.isCraftsman) {
+        this._updateCraftsman(a, isLeft, dt);
+        continue;
+      }
+
+      if (a.isAmbush) {
+        a.ambushTimer -= dt;
+        if (a.ambushTimer <= 0.0) {
+          this._loseUnit(a, false);
+          this._addPopup(a.x, this._hitY(a) - 14.0, '撤离');
+          continue;
+        }
       }
 
       if (a.knockbackTimer > 0.0) {
@@ -6670,7 +6812,6 @@ export class ArcherSim {
     if (this.state === RunState.Fighting) {
       const previousTime = this.battleTime;
       this.battleTime += dt;
-      this._updateIntruderFlags();
       if (this.dragonSlayerBuff.timer > 0) this.dragonSlayerBuff.timer = Math.max(0, this.dragonSlayerBuff.timer - dt);
       this._updateForestSign();
       if (previousTime < FEVER_TIME && this.battleTime >= FEVER_TIME) {

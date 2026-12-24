@@ -304,6 +304,38 @@ export const STRATEGY_ICONS = Object.freeze({
     '<rect x="4" y="9" width="2" height="3" fill="#f8fafc"/>' +
     '<rect x="10" y="9" width="2" height="3" fill="#f8fafc"/>',
   ),
+  [Strategy.Repair]: svg(
+    '<rect x="9" y="2" width="6" height="3" fill="#94a3b8"/>' +
+    '<rect x="10" y="4" width="4" height="2" fill="#cbd5e1"/>' +
+    '<rect x="8" y="5" width="3" height="3" fill="#92400e"/>' +
+    '<rect x="7" y="7" width="3" height="3" fill="#b45309"/>' +
+    '<rect x="6" y="9" width="3" height="3" fill="#92400e"/>' +
+    '<rect x="3" y="11" width="4" height="4" fill="#64748b"/>' +
+    '<rect x="3" y="11" width="4" height="1" fill="#e2e8f0"/>' +
+    '<rect x="8" y="12" width="6" height="3" fill="#475569"/>' +
+    '<rect x="9" y="13" width="2" height="1" fill="#facc15"/>',
+  ),
+  [Strategy.RainDance]: svg(
+    '<rect x="2" y="1" width="12" height="5" fill="#64748b"/>' +
+    '<rect x="3" y="2" width="10" height="3" fill="#94a3b8"/>' +
+    '<rect x="4" y="7" width="1" height="3" fill="#38bdf8"/>' +
+    '<rect x="3" y="10" width="1" height="3" fill="#7dd3fc"/>' +
+    '<rect x="8" y="7" width="1" height="3" fill="#38bdf8"/>' +
+    '<rect x="7" y="10" width="1" height="3" fill="#7dd3fc"/>' +
+    '<rect x="12" y="7" width="1" height="3" fill="#38bdf8"/>' +
+    '<rect x="11" y="10" width="1" height="3" fill="#7dd3fc"/>',
+  ),
+  [Strategy.Ambush]: svg(
+    '<rect x="3" y="2" width="7" height="7" fill="#1c1917"/>' +
+    '<rect x="4" y="3" width="5" height="3" fill="#fde68a"/>' +
+    '<rect x="5" y="4" width="1" height="1" fill="#1c1917"/>' +
+    '<rect x="7" y="4" width="1" height="1" fill="#1c1917"/>' +
+    '<rect x="4" y="7" width="5" height="1" fill="#78350f"/>' +
+    '<rect x="9" y="9" width="4" height="4" fill="#065f46"/>' +
+    '<rect x="3" y="9" width="4" height="4" fill="#059669"/>' +
+    '<rect x="3" y="9" width="4" height="1" fill="#34d399"/>' +
+    '<rect x="10" y="9" width="2" height="1" fill="#10b981"/>',
+  ),
 });
 
 export const UI_ICONS = Object.freeze({

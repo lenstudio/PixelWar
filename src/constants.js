@@ -376,10 +376,13 @@ export const Strategy = Object.freeze({
   IceArrow: 15,
   PoisonArrow: 16,
   SummonTroll: 17,
-  Count: 18,
+  Repair: 18,
+  RainDance: 19,
+  Ambush: 20,
+  Count: 21,
 });
 
-export const STRATEGY_COUNT = 18;
+export const STRATEGY_COUNT = 21;
 
 export const STRATEGY_META = Object.freeze([
   Object.freeze({
@@ -543,6 +546,33 @@ export const STRATEGY_META = Object.freeze([
     cost: 40,
     duration: 0,
     desc: '召唤2倍巨型重装巨魔（无时间限制，5名盾兵血量），冲撞击飞、抓人投回敌堡、范围重击打飞回城',
+  }),
+  Object.freeze({
+    id: Strategy.Repair,
+    key: 'Repair',
+    nameZh: '修城',
+    nameEn: 'Repair',
+    cost: 25,
+    duration: 0,
+    desc: '召唤1名工匠（220生命）修复城堡，每秒+4生命，最多修复80点；工匠被攻击会中断修复，可被击杀',
+  }),
+  Object.freeze({
+    id: Strategy.RainDance,
+    key: 'RainDance',
+    nameZh: '祈雨',
+    nameEn: 'Rain Dance',
+    cost: 25,
+    duration: 0,
+    desc: '立即天降大雨（约14秒），浇灭全场灼烧，双方龙骑伤害降低',
+  }),
+  Object.freeze({
+    id: Strategy.Ambush,
+    key: 'Ambush',
+    nameZh: '伏兵',
+    nameEn: 'Ambush',
+    cost: 40,
+    duration: 0,
+    desc: '敌军阵后杀出3名轻骑（不占人口），突袭敌方弓手与法师，15秒后撤离',
   }),
 ]);
 

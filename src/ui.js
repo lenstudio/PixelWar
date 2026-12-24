@@ -60,7 +60,6 @@ const WEATHER_LABELS = {
   [WeatherKind.Snow]: { text: '大雪 · 降攻速', cls: 'snow', title: '点击切换天气 (Shift+T) · 降低双方攻击速度' },
   [WeatherKind.Tornado]: { text: '龙卷风 · 旋涡', cls: 'tornado', title: '点击切换天气 (Shift+T) · 随机龙卷范围伤害' },
   [WeatherKind.Dragon]: { text: '巨龙来袭', cls: 'dragon', title: '点击切换天气 (Shift+T) · 巨龙加入战场' },
-  [WeatherKind.Earthquake]: { text: '地动山摇 · 地形剧变', cls: 'earthquake', title: '点击切换天气 (Shift+T) · 地形随机剧变' },
 };
 
 const CAMERA_PRESETS = [
@@ -84,7 +83,8 @@ export const RECRUIT_HOTKEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J'];
 
 export const STRATEGY_HOTKEYS = [
   '1', '2', '3', '4', '5', '6', '7', '8', '9',
-  'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O',
+  'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P',
+  'K', 'L',
 ];
 
 const ARROW_ELEMENTS = [
@@ -372,6 +372,9 @@ export class GameUI {
     });
     cameraSpeedControl.append(cameraSpeedSlider, cameraSpeedTicks);
     const weatherBtn = this._makeBtn('天气', '⇧T', 'dock-weather weather-badge clear', () => this.handlers.onCycleWeather?.());
+    const dragonBuffBadge = el('div', 'hud-btn dock-weather dragon-buff-badge', '');
+    dragonBuffBadge.style.display = 'none';
+    dragonBuffBadge.style.pointerEvents = 'none';
     toggleGroup.append(autoAiBtn, resetBtn, settingsBtn);
     const transportGroup = el('div', 'control-group dock-transport');
     transportGroup.append(pauseBtn, speedGroup);
@@ -657,7 +660,7 @@ export class GameUI {
       tabs.appendChild(tab);
       tacticalDock.appendChild(entry.pane);
     }
-    nav.append(tabs, tacticalBtn, cameraSelect, cameraSpeedControl, weatherBtn, fullscreenBtn, minimizeHudBtn);
+    nav.append(tabs, tacticalBtn, cameraSelect, cameraSpeedControl, weatherBtn, dragonBuffBadge, fullscreenBtn, minimizeHudBtn);
     controlsBar.prepend(nav);
     bottom.append(tacticalDock, controlsBar);
 
@@ -836,6 +839,7 @@ export class GameUI {
       leftTrainingCards: teams[0].training.cards,
 
       weatherBtn,
+      dragonBuffBadge,
 
       banner,
 
@@ -964,7 +968,7 @@ export class GameUI {
 
     const guide = section('玩法指南');
     const guideText = el('p', 'settings-guide', '开启自动指挥时，左席统帅会自动招募部队并施放谋略；按 M 或点击开关可切至手动模式。军令、阵型和兵种属性可在战术面板调整。谋略点同时用于战术与升级，注意公共冷却。沙盒可自定义战场。');
-    const keys = el('p', 'settings-guide', '鼠标拖动、触屏拖动或方向键旋转视角（Shift+方向键平移/缩放），滚轮或双指缩放；Alt+1~5 切换镜头（AI 模式下也可直接按 1~5），Space 暂停，M 切换 AI/手动，Z/X/C/V 使用战场技能，Shift+T 切换天气，Shift+R 重开；手动模式下 A/S/D/F/G 生产部队，1~9 与 Q~O 释放谋略。');
+    const keys = el('p', 'settings-guide', '鼠标拖动、触屏拖动或方向键旋转视角（Shift+方向键平移/缩放），滚轮或双指缩放；Alt+1~5 切换镜头（AI 模式下也可直接按 1~5），Space 暂停，M 切换 AI/手动，Z/X/C/V 使用战场技能，Shift+T 切换天气，Shift+R 重开；手动模式下 A/S/D/F/G 生产部队，1~9、Q~P 与 K/L 释放谋略。');
     const reference = el('details', 'guide-reference');
     reference.appendChild(el('summary', '', '查看所有谋略说明'));
     const referenceList = el('dl', 'strategy-reference');
@@ -2771,6 +2775,16 @@ export class GameUI {
     const wInfo = WEATHER_LABELS[sim.weather] ?? WEATHER_LABELS[WeatherKind.Clear];
     setClassName(r.weatherBtn, `hud-btn dock-weather weather-badge ${wInfo.cls}`);
     setTitle(r.weatherBtn, `${wInfo.text} · ${wInfo.title}`);
+
+    // 屠龙 buff 倒计时徽章
+    const slayer = sim.dragonSlayerBuff;
+    if (slayer && slayer.timer > 0) {
+      r.dragonBuffBadge.style.display = '';
+      setClassName(r.dragonBuffBadge, `hud-btn dock-weather dragon-buff-badge ${slayer.side === 0 ? 'side-left' : 'side-right'}`);
+      setText(r.dragonBuffBadge, `龙血觉醒 攻+15% 速+10% ${Math.ceil(slayer.timer)}s`);
+    } else {
+      r.dragonBuffBadge.style.display = 'none';
+    }
 
     // Pause button text & Minecraft pause modal
     const paused = Boolean(sim.paused);
