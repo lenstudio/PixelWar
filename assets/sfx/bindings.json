@@ -162,8 +162,8 @@
         "./assets/sfx/unit_die_4.mp3",
         "./assets/sfx/unit_die_5.mp3"
       ],
-      "gain": 0.62,
-      "jitter": 0.08
+      "gain": 0.94,
+      "jitter": 0.3
     },
     "castle_hit": {
       "urls": [
@@ -246,7 +246,7 @@
         "./assets/sfx/earth_rumble_1.mp3",
         "./assets/sfx/earth_rumble_2.mp3"
       ],
-      "gain": 0.9,
+      "gain": 1.0,
       "jitter": 0.02
     }
   }

@@ -146,7 +146,7 @@ const SFX_CONFIG = {
       sfxUrl('earth_rumble_1.mp3'),
       sfxUrl('earth_rumble_2.mp3'),
     ],
-    gain: 0.90,
+    gain: 1.0,
     jitter: 0.02,
   },
 };
