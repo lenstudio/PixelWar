@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   WeatherKind,
+  RunState,
   CASTLE_MAX_HP,
   MAX_METEORS,
   MAX_TORNADOES,
@@ -8,7 +9,10 @@ import {
   Role,
   Strategy,
   ArrowKind,
+  ARROW_MAGIC_ELEMENT,
   MagicElement,
+  ELEMENTAL_TERRAIN_CENTERS,
+  ELEMENTAL_TERRAIN_RADIUS,
   FlightPhase,
   gameToWorldX,
   worldToGameX,
@@ -22,7 +26,6 @@ const MAX_SMOKE = 480;
 const MAX_BLAST_LIGHTS = 3;
 const MAX_RAIN = 520;
 const MAX_SNOW = 420;
-const MAX_FOG_PUFFS = 48;
 const MAX_TORNADO_PLUMES = 420;
 const MAX_TORNADO_DEBRIS = 100;
 const MAX_WIND = 84;
@@ -31,14 +34,15 @@ const MAX_WARD_RINGS = 28;
 const MAX_CRATERS = 24;
 const MAX_ICON_SPRITES = 80;
 const MAX_POPUPS = 48;
-const MAX_MAGE_BEAMS = 12;
+const MAX_MAGE_BEAMS = 24;
 const MAX_SOULS = 32;
 const MAX_TRAIL_CUBES = 480;
 const MAX_CROWD_TRAIL_SEGMENTS = 12;
 const CROWD_PEBBLE_RADIUS = 0.064;
 const CROWD_PEBBLE_COLORS = [0x8c3043, 0x394f96, 0x226b51, 0x633b86, 0x855518, 0x206475];
 const CROWD_TRAIL_SECONDS = 0.85;
-const MAGE_ARC_CUBES = 8;
+const MAGE_ARC_CUBES = 10;
+const MAGE_TRAIL_SEGMENTS = 20;
 const THUNDER_SEGS = 16;
 
 function sampleCrowdStone(out, start, end, peak, progress) {
@@ -56,6 +60,7 @@ const SPARK_COLORS = Object.freeze({
   poison: [0xecfccb, 0x84cc16, 0x15803d],
   earth: [0xfed7aa, 0xa16207, 0x57534e],
   wind: [0xf0fdfa, 0x5eead4, 0x0f766e],
+  thunder: [0xf5f3ff, 0xa78bfa, 0x6d28d9],
   dragon: [0xfdf4ff, 0xe879f9, 0x7e22ce],
 });
 
@@ -65,6 +70,16 @@ const MAGE_VISUALS = Object.freeze({
   [MagicElement.Ice]: { colors: SPARK_COLORS.ice, arc: 0.12, trail: 0.28, icon: 'ice' },
   [MagicElement.Earth]: { colors: SPARK_COLORS.earth, arc: 0.22, trail: 0.22, icon: 'earth' },
   [MagicElement.Wind]: { colors: SPARK_COLORS.wind, arc: 0.08, trail: 0.55, icon: 'wind' },
+  [MagicElement.Thunder]: { colors: SPARK_COLORS.thunder, arc: 0.08, trail: 0.46, icon: 'enchant' },
+});
+
+const MAGE_ORB_PALETTES = Object.freeze({
+  [MagicElement.Fire]:    [0xfef08a, 0xf97316, 0xdc2626],
+  [MagicElement.Poison]:  [0xd9f99d, 0x4ade80, 0x16a34a],
+  [MagicElement.Ice]:     [0xe0f2fe, 0x38bdf8, 0x0284c7],
+  [MagicElement.Earth]:   [0xfde68a, 0xd97706, 0x92400e],
+  [MagicElement.Wind]:    [0x99f6e4, 0x14b8a6, 0x0f766e],
+  [MagicElement.Thunder]: [0xddd6fe, 0xa78bfa, 0x6d28d9],
 });
 
 function createPixelTexture(size, drawFn) {
@@ -534,7 +549,7 @@ export class VfxSystem3D {
       });
     }
 
-    // 4. Mage Attack VFX (blocky voxel fireball + dotted voxel arc + right-angle summoned lightning + square impact)
+    // 4. Mage Attack VFX (glowing firework magic orb + smooth trajectory line + ember beads + bloom impact)
     this.mageBeamPool = [];
     for (let i = 0; i < MAX_MAGE_BEAMS; i++) {
       const g = new THREE.Group();
@@ -552,27 +567,34 @@ export class VfxSystem3D {
         arcCubes.push(cube);
       }
 
-      // Blocky Minecraft Fire Charge / Fireball core + outer voxel shell
+      // Glowing magic orb core + outer halo + spinning energy ring
       const fireCoreMat = new THREE.MeshBasicMaterial({
         color: 0xfef08a,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.98,
         depthWrite: false,
       });
       const fireCore = new THREE.Mesh(this._unitCubeGeo, fireCoreMat);
       const fireHaloMat = new THREE.MeshBasicMaterial({
         color: 0xf97316,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.65,
         depthWrite: false,
       });
       const fireHalo = new THREE.Mesh(this._unitCubeGeo, fireHaloMat);
+      const orbRingMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      const orbRing = createSquareFrame(this._squareBarGeo, orbRingMat, 1);
 
       // Cast flare voxel cube at staff tip
       const flareMat = new THREE.MeshBasicMaterial({
         color: 0xfde047,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         depthWrite: false,
       });
       const castFlare = new THREE.Mesh(this._unitCubeGeo, flareMat);
@@ -581,19 +603,19 @@ export class VfxSystem3D {
       const starMat = new THREE.MeshBasicMaterial({
         color: 0xbae6fd,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         depthWrite: false,
       });
       const star = new THREE.Mesh(this._unitCubeGeo, starMat);
       const impRingMat = new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         depthWrite: false,
       });
       const impRing = createSquareFrame(this._squareBarGeo, impRingMat, 1);
 
-      g.add(fireCore, fireHalo, castFlare, star, impRing);
+      g.add(fireCore, fireHalo, orbRing, castFlare, star, impRing);
       g.visible = false;
       this.group.add(g);
       this.mageBeamPool.push({
@@ -604,14 +626,67 @@ export class VfxSystem3D {
         fireCoreMat,
         fireHalo,
         fireHaloMat,
+        orbRing,
+        orbRingMat,
         castFlare,
         flareMat,
         star,
         starMat,
         impRing,
         impRingMat,
+        active: false,
+        age: 0,
+        flightDuration: 0.42,
+        fadeDuration: 0.52,
+        impacted: false,
+        element: MagicElement.Fire,
+        side: 0,
+        attack: true,
+        sx: 0,
+        sy: 0,
+        sz: 0,
+        midX: 0,
+        midY: 0,
+        midZ: 0,
+        ex: 0,
+        ey: 0,
+        ez: 0,
+        sparkAccum: 0,
+        smokeAccum: 0,
+        seed: 0,
+        swirlAmp: 0,
       });
     }
+
+    // Batched glowing firework trajectory lines for all active mage orbs
+    const mageTrailVertexCapacity = MAX_MAGE_BEAMS * MAGE_TRAIL_SEGMENTS * 2;
+    const mageTrailGeo = new THREE.BufferGeometry();
+    mageTrailGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(mageTrailVertexCapacity * 3), 3).setUsage(THREE.DynamicDrawUsage)
+    );
+    mageTrailGeo.setAttribute(
+      'color',
+      new THREE.BufferAttribute(new Float32Array(mageTrailVertexCapacity * 4), 4).setUsage(THREE.DynamicDrawUsage)
+    );
+    mageTrailGeo.setDrawRange(0, 0);
+    const mageTrailMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
+    this.mageTrailLines = new THREE.LineSegments(mageTrailGeo, mageTrailMat);
+    this.mageTrailLines.frustumCulled = false;
+    this.group.add(this.mageTrailLines);
+    this._lastTerrainSampler = null;
+    this._lastSpectatorSampler = null;
+    this._magePtA = new THREE.Vector3();
+    this._magePtB = new THREE.Vector3();
+    this._mageColorA = new THREE.Color();
+    this._mageColorB = new THREE.Color();
 
     // 6. Sky-to-ground right-angle voxel thunderbolts (pool of 4, batched into 1 InstancedMesh)
     this._thunderCubeMesh = createAlphaInstancedMesh(this._unitCubeGeo, 4 * (THUNDER_SEGS * 2 + 1));
@@ -711,32 +786,7 @@ export class VfxSystem3D {
       });
     }
 
-    // 8c. Low-lying Voxel Fog Mist puffs
-    const fogGeo = new THREE.BoxGeometry(6.5, 1.8, 4.5);
-    this.fogPuffMat = new THREE.MeshBasicMaterial({
-      color: 0xe2e8f0,
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-    });
-    this.fogPuffMesh = new THREE.InstancedMesh(fogGeo, this.fogPuffMat, MAX_FOG_PUFFS);
-    this.fogPuffMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.fogPuffMesh.frustumCulled = false;
-    this.fogPuffMesh.visible = false;
-    this.group.add(this.fogPuffMesh);
-    this.fogPuffSeeds = [];
-    for (let i = 0; i < MAX_FOG_PUFFS; i++) {
-      this.fogPuffSeeds.push({
-        x: (Math.random() - 0.5) * 96,
-        y: 3.5 + Math.random() * 11,
-        z: (Math.random() - 0.5) * 28,
-        sx: 0.8 + Math.random() * 1.1,
-        sy: 0.7 + Math.random() * 0.8,
-        speed: 0.9 + Math.random() * 1.2,
-      });
-    }
-
-    // 8d. Falling Voxel Meteors pool
+    // 8c. Falling Voxel Meteors pool
     this.meteorPool = [];
     const meteorCoreGeo = new THREE.BoxGeometry(1.4, 1.4, 1.4);
     const meteorChunkGeo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
@@ -896,6 +946,7 @@ export class VfxSystem3D {
     this._crumbleSmokeAccum = 0;
     this._collapseWaves = [];
     this._lastBreathEmission = 0;
+    this._elementalAmbientTimer = 0;
     this._localCursor = 0;
     this._sparkCursor = 0;
     this._smokeCursor = 0;
@@ -983,7 +1034,7 @@ export class VfxSystem3D {
     return { key, tex };
   }
 
-  _populateRightAngleBolt(segs, topX, topY, topZ, botX, botY, botZ, jitterX, jitterZ, thickness, glowSegs = null) {
+  _populateRightAngleBolt(segs, topX, topY, topZ, botX, botY, botZ, jitterX, jitterZ, thickness, glowSegs = null, jitterY = 0) {
     const count = segs.length;
     const steps = Math.floor(count / 2);
     let curX = topX;
@@ -993,7 +1044,7 @@ export class VfxSystem3D {
 
     for (let s = 0; s < steps; s++) {
       const nextT = (s + 1) / steps;
-      const nextY = topY + (botY - topY) * nextT;
+      const nextY = s === steps - 1 ? botY : topY + (botY - topY) * nextT + (Math.random() - 0.5) * jitterY;
       const targetX = s === steps - 1
         ? botX
         : topX + (botX - topX) * nextT + (Math.random() - 0.5) * jitterX;
@@ -1400,34 +1451,40 @@ export class VfxSystem3D {
     }
   }
 
-  _spawnMagicImpact(wx, wy, wz, element, side) {
+  _spawnMagicImpact(wx, wy, wz, element, side, terrain = false) {
     const visual = MAGE_VISUALS[element] || MAGE_VISUALS[MagicElement.Fire];
     const colors = visual.colors;
     switch (element) {
+      case MagicElement.Fire:
+        this._spawnSparks(wx, wy, wz, colors, { count: 15, speed: 6, lift: 8, stretch: 2.2, gravity: -1.2, life: 0.66, size: 1.35 });
+        this.spawnWardRing(wx, wy, wz, colors[1], 3.4, { duration: 0.46 });
+        break;
       case MagicElement.Ice:
-        this._spawnSparks(wx, wy, wz, colors, { count: 9, speed: 5.8, lift: 5.5, stretch: 3.5, life: 0.52 });
-        this.spawnWardRing(wx, wy + 0.15, wz, colors[1], 1.9, { duration: 0.56 });
-        this._spawnSparks(wx, wy + 0.15, wz, colors, { count: 4, speed: 2, lift: 3, gravity: 7, size: 1.4, stretch: 2.1, life: 0.64 });
+        this._spawnSparks(wx, wy, wz, colors, { count: 14, speed: 5.8, lift: 6.2, stretch: 3.8, life: 0.58, size: 1.22 });
+        this.spawnWardRing(wx, wy + 0.15, wz, colors[1], 3.2, { duration: 0.6, angle: Math.PI / 4 });
         break;
       case MagicElement.Poison:
-        this._spawnSparks(wx, wy, wz, colors, { count: 8, speed: 2.5, lift: 2.4, stretch: 1, gravity: -0.7, life: 0.9 });
-        this.spawnWardRing(wx, wy, wz, colors[2], 1.6, { duration: 0.74, angle: Math.PI / 4, spin: 0.75 });
+        this._spawnSparks(wx, wy, wz, colors, { count: 13, speed: 2.5, lift: 2.4, gravity: -1.4, life: 1.0, size: 1.45 });
+        this.spawnWardRing(wx, wy - 0.45, wz, colors[1], 3.0, { duration: 0.9, angle: Math.PI / 4, spin: 0.75 });
         break;
       case MagicElement.Earth:
-        this.spawnBurst(wx, wy, wz, colors[1], 10, 5.6);
-        this.spawnWardRing(wx, wy + 0.15, wz, colors[2], 2.4, { duration: 0.48 });
-        for (const dz of [-1.6, 0, 1.6]) {
-          this._spawnSparks(wx, wy - 0.15, wz + dz, colors, { count: 4, speed: 3.4, lift: 5.2, gravity: 14, size: 1.35, stretch: 1.1, life: 0.52 });
-        }
+        this.spawnWardRing(wx, wy - 0.35, wz, colors[0], 4.2, { duration: 0.54 });
+        this._spawnSparks(wx, wy, wz, colors, { count: 16, speed: 6, lift: 6.5, gravity: 17, size: 1.8, life: 0.64 });
         break;
       case MagicElement.Wind:
-        this._spawnSparks(wx, wy, wz, colors, { count: 9, direction: side === 1 ? -1 : 1, spread: 0.85, speed: 11, lift: 1.2, stretch: 4.5, gravity: 1.5, life: 0.38 });
-        this.spawnWardRing(wx, wy + 0.15, wz, colors[1], 2.8, { duration: 0.42, vertical: true, spin: 2.4 });
+        this._spawnSparks(wx, wy, wz, colors, { count: 15, direction: side === 1 ? -1 : 1, spread: 0.85, speed: 13, lift: 1.4, stretch: 5.5, gravity: 1.5, life: 0.48 });
+        this.spawnWardRing(wx, wy + 0.15, wz, colors[1], terrain ? 5.5 : 3.7, { duration: 0.58, vertical: !terrain, spin: 3.2 });
         break;
-      default:
-        this._spawnSparks(wx, wy, wz, colors, { count: 8, speed: 5.2, lift: 4, stretch: 1.7, gravity: 2, life: 0.58 });
+      case MagicElement.Thunder:
+        if (terrain) {
+          this.spawnThunderbolt(wx, wy, wz, colors[1], true);
+          return;
+        }
+        this._spawnSparks(wx, wy, wz, colors, { count: 10, speed: 6, lift: 5, stretch: 3.8, life: 0.32 });
+        this.spawnWardRing(wx, wy + 0.2, wz, colors[1], 3.0, { duration: 0.4, vertical: true, angle: Math.PI / 4 });
+        break;
     }
-    this.spawnIconParticles(wx, wy + 0.3, wz, visual.icon, 3, { spread: 1.1, scale: 0.68, vyBase: 1.6, duration: 0.8 });
+    this.spawnIconParticles(wx, wy + 0.3, wz, visual.icon, 4, { spread: 1.5, scale: 0.95, vyBase: 1.6, duration: 0.85 });
   }
 
   spawnBurst(wx, wy, wz = 0, colorHex = 0xfbbf24, count = 10, speed = 8) {
@@ -1452,7 +1509,7 @@ export class VfxSystem3D {
     }
   }
 
-  spawnThunderbolt(wx, wy = 0, wz = 0, colorHex = 0x38bdf8) {
+  spawnThunderbolt(wx, wy = 0, wz = 0, colorHex = 0x38bdf8, compact = false) {
     const slot = this.thunderPool.find((t) => t.life <= 0) || this.thunderPool[0];
     slot.x = wx;
     slot.z = wz;
@@ -1465,19 +1522,19 @@ export class VfxSystem3D {
     this._populateRightAngleBolt(
       slot.coreSegs,
       0,
-      58,
+      compact ? wy + 13 : 58,
       0,
       0,
       wy,
       0,
-      5.0,
-      2.4,
+      compact ? 2.8 : 5.0,
+      compact ? 1.6 : 2.4,
       0.34,
       slot.glowSegs
     );
 
-    this.spawnExplosion(wx, wy + 0.6, wz, 5.2, colorHex, { isElectric: true });
-    this.spawnWardRing(wx, wy + 0.35, wz, colorHex, 6.2);
+    if (!compact) this.spawnExplosion(wx, wy + 0.6, wz, 5.2, colorHex, { isElectric: true });
+    this.spawnWardRing(wx, wy + 0.35, wz, colorHex, compact ? 3.2 : 6.2);
     this.spawnIconParticles(wx, wy + 1.2, wz, 'enchant', 6, {
       colorHex: 0xe0f2fe,
       spread: 3.2,
@@ -1659,6 +1716,7 @@ export class VfxSystem3D {
     this._lastThunderFlash.fill(0);
     this._lastLightningTimer = 0;
     this._lastBreathEmission = 0;
+    this._elementalAmbientTimer = 0;
     for (const blast of this.blasts) {
       blast.active = false;
     }
@@ -1684,6 +1742,11 @@ export class VfxSystem3D {
     for (const soul of this.souls) {
       soul.active = false;
     }
+    for (const b of this.mageBeamPool) {
+      b.active = false;
+      b.g.visible = false;
+    }
+    this.mageTrailLines.geometry.setDrawRange(0, 0);
     this._soulCubeMesh.count = 0;
     this._soulBarMesh.count = 0;
     this._soulBeamMesh.count = 0;
@@ -1779,8 +1842,11 @@ export class VfxSystem3D {
         this.spawnWardRing(wx, wy, wz, colors[1], 1.4, { duration: 0.28, vertical: true });
       }
     } else if (type === 'arrow_release' && Number.isFinite(payload.x)) {
-      const colors = payload.kind === ArrowKind.Fire ? SPARK_COLORS.flame : payload.kind === ArrowKind.Ice ? SPARK_COLORS.ice : payload.kind === ArrowKind.Poison ? SPARK_COLORS.poison : SPARK_COLORS.metal;
-      this._spawnSparks(wx, wy, wz, colors, { count: 4, direction: payload.side === 1 ? -1 : 1, speed: 5.5, spread: 1.3, lift: 2.8, gravity: 9, life: 0.23, size: 0.62 });
+      const visual = MAGE_VISUALS[ARROW_MAGIC_ELEMENT[payload.kind]];
+      this._spawnSparks(wx, wy, wz, visual?.colors ?? SPARK_COLORS.metal, {
+        count: visual ? 7 : 4, direction: payload.side === 1 ? -1 : 1, speed: 5.5,
+        spread: 1.3, lift: 2.8, gravity: 9, life: 0.3, size: visual ? 1.1 : 0.62,
+      });
     } else if (type === 'arrow_draw' && Number.isFinite(payload.x)) {
       this.spawnIconParticles(wx, wy + 0.05, wz, 'enchant', 1, { colorHex: 0xfef3c7, spread: 0.15, scale: 0.42, vyBase: 0.5, duration: 0.38 });
     } else if (type === 'catapult_fire' && Number.isFinite(payload.x)) {
@@ -1835,6 +1901,10 @@ export class VfxSystem3D {
             { spread: 2.6, scale: 2.4, duration: 0.95 });
         }
         this._spawnSparks(wx, groundY + 0.4, wz, SPARK_COLORS.flame, { count: 18, speed: 8, lift: 4, life: 0.6 });
+      } else if (payload.air) {
+        this._spawnSparks(wx, wy, wz, SPARK_COLORS.dragon, { count: 12, speed: 6.8, lift: 2.2, life: 0.56, gravity: 2.5 });
+        this.spawnIconParticles(wx, wy, wz, 'dragon', 5, { spread: 1.8, scale: 0.78, vyBase: 0.8, duration: 0.72 });
+        this.spawnWardRing(wx, wy, wz, 0xe879f9, 2.2, { duration: 0.42, vertical: true, angle: Math.PI / 4, spin: 1.2 });
       } else {
         const r = Math.max(3.0, (payload.radius ?? 28) * 0.2);
         // Rider impacts already emit their generic blast immediately beforehand.
@@ -1916,8 +1986,14 @@ export class VfxSystem3D {
         this.spawnWardRing(sx, sy + 0.7, 0, 0xfde047, 12);
         this.spawnIconParticles(sx, sy + 2.0, 0, 'enchant', 9, { colorHex: 0xfde047, spread: 8.0, scale: 0.82 });
       }
-    } else if (type === 'magic_cast') {
-      this._spawnMagicImpact(wx, wy + 0.35, wz, payload.element ?? MagicElement.Fire, payload.side);
+    } else if (type === 'magic_cast' || type === 'element_impact') {
+      if (type === 'magic_cast' && !payload.terrain && Number.isFinite(payload.fromX)) {
+        this._spawnMageOrb(payload, sim, getGroundY);
+      } else {
+        this._spawnMagicImpact(wx, wy + 0.35, wz, payload.element ?? MagicElement.Fire, payload.side, payload.terrain);
+      }
+    } else if (type === 'ice_thaw') {
+      this._spawnSparks(wx, wy, wz, SPARK_COLORS.ice, { count: 12, speed: 5.5, lift: 2.8, gravity: 13, stretch: 2.5, size: 1.4, life: 0.55 });
     } else if (type === 'cleanse') {
       this.spawnWardRing(wx, wy + 0.6, wz, 0xfef9c3, 4.6);
       this.spawnBurst(wx, wy + 1.3, wz, 0xe0f2fe, 9, 6.5);
@@ -1926,101 +2002,504 @@ export class VfxSystem3D {
         spread: 2.6,
         scale: 0.76,
       });
+    } else if (type === 'commander_skill') {
+      const colHex = this._normalizeColor(payload.color) || (payload.side === 1 ? 0xf87171 : 0x38bdf8);
+      const rWorld = Math.max(2.6, Math.min(18, (payload.radius ?? 55) * 0.16));
+      const gy = Math.max(0.25, getGroundY(wx, wz));
+      const kind = payload.kind || 'shield';
+      this.spawnWardRing(wx, gy + 0.45, wz, colHex, rWorld, { duration: 0.88, spin: 0.85 });
+      if (payload.cast) {
+        const teamColor = payload.side === 1 ? 0xfda4af : 0x93c5fd;
+        this.spawnWardRing(wx, gy + 0.2, wz, teamColor, rWorld * 1.12, { duration: 1.12, spin: -0.65 });
+      }
+      if (kind === 'sanctuary' || kind === 'awaken') {
+        this.spawnIconParticles(wx, gy + 1.2, wz, kind === 'sanctuary' ? 'heal' : 'enchant', 10, {
+          colorHex: colHex,
+          spread: rWorld * 0.75,
+          scale: 0.88,
+        });
+        this.spawnBurst(wx, gy + 1.0, wz, colHex, 12, 6.5);
+      } else if (kind === 'fire_wall' || kind === 'dragon_dive' || kind === 'blood_rage') {
+        const sparkY = kind === 'dragon_dive' ? Math.max(gy + 0.6, wy) : gy + 0.6;
+        this._spawnSparks(wx, sparkY, wz, kind === 'dragon_dive' ? SPARK_COLORS.dragon : SPARK_COLORS.flame, {
+          count: 16,
+          speed: 8.5,
+          lift: 5.5,
+          life: 0.6,
+        });
+        this.spawnIconParticles(wx, sparkY + 0.5, wz, kind === 'dragon_dive' ? 'dragon' : 'flame', 10, {
+          spread: rWorld * 0.7,
+          scale: 0.9,
+        });
+      } else if (kind === 'freeze') {
+        this._spawnSparks(wx, gy + 0.5, wz, SPARK_COLORS.ice, { count: 14, speed: 7.2, lift: 4.5, life: 0.58 });
+        this.spawnIconParticles(wx, gy + 1.1, wz, 'ice', 8, { spread: rWorld * 0.65, scale: 0.82 });
+      } else if (kind === 'poison_cloud') {
+        this._spawnSparks(wx, gy + 0.5, wz, SPARK_COLORS.poison, { count: 12, speed: 5.0, lift: 3.2, life: 0.75 });
+        this.spawnIconParticles(wx, gy + 1.0, wz, 'poison', 8, { spread: rWorld * 0.7, scale: 0.85 });
+      } else if (kind === 'wind' || kind === 'blitz' || kind === 'charge') {
+        const dir = payload.side === 1 ? -1 : 1;
+        this._spawnSparks(wx, gy + 0.8, wz, SPARK_COLORS.wind, {
+          count: 14,
+          direction: dir,
+          spread: 1.5,
+          speed: 10.5,
+          lift: 2.0,
+          stretch: 3.8,
+          life: 0.48,
+        });
+        this.spawnIconParticles(wx, gy + 1.3, wz, 'enchant', 7, { colorHex: colHex, spread: rWorld * 0.6, scale: 0.8 });
+      } else if (kind === 'thunder') {
+        this._spawnSparks(wx, gy + 0.8, wz, SPARK_COLORS.arcane, { count: 16, speed: 9.0, lift: 6.5, life: 0.52 });
+        this.spawnWardRing(wx, gy + 0.8, wz, 0xe0f2fe, rWorld * 0.75, { duration: 0.5, vertical: true });
+      } else if (kind === 'shield' || kind === 'fortify' || kind === 'phalanx' || kind === 'arcane_curtain') {
+        this.spawnWardRing(wx, gy + 2.2, wz, colHex, rWorld * 0.72, { duration: 0.96, vertical: true });
+        this._spawnSparks(wx, gy + 1.0, wz, SPARK_COLORS.shield, { count: 12, speed: 6.5, lift: 4, life: 0.6 });
+      } else if (kind === 'star_circle' || kind === 'mirror' || kind === 'dice' || kind === 'snipe') {
+        this.spawnWardRing(wx, gy + 1.0, wz, colHex, rWorld * 0.62, { duration: 1.05, angle: Math.PI / 4, spin: -1.5 });
+        this.spawnIconParticles(wx, gy + 2.2, wz, 'enchant', 11, {
+          colorHex: colHex, spread: rWorld * 0.65, scale: 1.02, vyBase: 3,
+        });
+      } else {
+        this.spawnBurst(wx, gy + 1.2, wz, colHex, 14, 7.2);
+        this.spawnIconParticles(wx, gy + 1.3, wz, 'enchant', 8, {
+          colorHex: colHex,
+          spread: rWorld * 0.65,
+          scale: 0.84,
+        });
+      }
+    } else if (type === 'chain_lightning') {
+      const colHex = this._normalizeColorHex(payload.color ?? 0x7dd3fc);
+      const x1 = gameToWorldX(payload.x1 ?? 200);
+      const y1 = gameToWorldY(payload.y1 ?? 220);
+      const x2 = gameToWorldX(payload.x2 ?? 200);
+      const y2 = gameToWorldY(payload.y2 ?? 220);
+      const z1 = laneToWorldZ(payload.lane1 ?? 0);
+      const z2 = laneToWorldZ(payload.lane2 ?? 0);
+      const slot = this.thunderPool.find(t => t.life <= 0) || this.thunderPool.reduce((oldest, t) => t.life < oldest.life ? t : oldest);
+      slot.x = x2;
+      slot.z = z2;
+      slot.life = slot.maxLife;
+      slot.strikeY = y2 - 1.1;
+      slot.coreColor = 0xf5f3ff;
+      slot.glowColor = colHex;
+      slot.flashColor = colHex;
+      this._populateRightAngleBolt(slot.coreSegs, x1 - x2, y1, z1 - z2, 0, y2, 0, 1.6, 1.2, 0.2, slot.glowSegs, 1.6);
+      this._spawnSparks(x2, y2, z2, SPARK_COLORS.thunder, { count: 7, speed: 5, lift: 4, stretch: 3, life: 0.38 });
     }
   }
 
-  _syncMageVisuals(sim, getTerrainWorldY) {
-    let beamIdx = 0;
-    const beamLimit = Math.max(3, Math.round(MAX_MAGE_BEAMS * this.qualityScale));
-    const teams = [sim.leftTeam || [], sim.rightTeam || []];
-    for (let side = 0; side < teams.length; side++) {
-      for (const unit of teams[side]) {
-        if (beamIdx >= beamLimit) break;
-        if (!unit?.alive || unit.role !== Role.Mage || !(unit.attackFlash > 0)) continue;
-        const slot = this.mageBeamPool[beamIdx++];
-        const element = sim.getUnitMagicElement?.(unit) ?? unit.activeMagicElement ?? unit.magicElement ?? MagicElement.Fire;
-        const appearance = MAGE_VISUALS[element] || MAGE_VISUALS[MagicElement.Fire];
-        const [coreColor, glowColor, accentColor] = appearance.colors;
-        const facing = unit.facing || (side === 0 ? 1 : -1);
-        const mx = gameToWorldX(unit.x);
-        const mz = laneToWorldZ(unit.laneOffset ?? 0);
-        const my = getTerrainWorldY ? getTerrainWorldY(sim, mx, mz) : gameToWorldY(unit.groundY ?? 240);
-        const sx = mx + facing * 0.65;
-        const sy = my + 2.75;
-        const ex = gameToWorldX(unit.effectX ?? unit.x);
-        const ey = gameToWorldY(unit.effectY ?? (unit.groundY ?? 240) - 8) + 0.45;
-        const ez = mz * 0.5;
-        const midX = (sx + ex) * 0.5;
-        const midY = (sy + ey) * 0.5 + Math.max(1.15, Math.abs(ex - sx) * appearance.arc);
-        const midZ = (mz + ez) * 0.5;
-        const progress = Math.max(0, Math.min(1, 1 - unit.attackFlash / 0.28));
-        const alpha = Math.min(1, unit.attackFlash * 10);
-        const ice = element === MagicElement.Ice;
-        const poison = element === MagicElement.Poison;
-        const earth = element === MagicElement.Earth;
-        const wind = element === MagicElement.Wind;
-        const angle = Math.atan2(ey - sy, ex - sx);
-        const placeOnArc = (target, t) => {
-          const omt = 1 - t;
-          target.set(omt * omt * sx + 2 * omt * t * midX + t * t * ex,
-            omt * omt * sy + 2 * omt * t * midY + t * t * ey,
-            omt * omt * mz + 2 * omt * t * midZ + t * t * ez);
-        };
-        // Match the moving staff crystal and projectile silhouette to the actual element.
-        slot.castFlare.position.set(sx, sy, mz);
-        slot.castFlare.rotation.set(this.time * 3.8, this.time * 5.5, 0);
-        slot.castFlare.scale.setScalar(0.34 + Math.max(0, 1 - progress * 2) * 0.4);
-        slot.flareMat.color.setHex(coreColor);
-        slot.flareMat.opacity = alpha * (1 - progress * 0.65);
-        slot.castFlare.visible = progress < 0.85;
+  _sampleMageOrbArc(out, slot, t) {
+    const omt = 1 - t;
+    const x = omt * omt * slot.sx + 2 * omt * t * slot.midX + t * t * slot.ex;
+    let y = omt * omt * slot.sy + 2 * omt * t * slot.midY + t * t * slot.ey;
+    let z = omt * omt * slot.sz + 2 * omt * t * slot.midZ + t * t * slot.ez;
+    const env = Math.sin(t * Math.PI) * slot.swirlAmp;
+    y += Math.sin(t * 14 + slot.seed) * env * 0.45;
+    z += Math.cos(t * 12 + slot.seed * 1.3) * env * 0.65;
+    out.set(x, y, z);
+  }
+
+  _spawnMageOrb(payload, sim, getGroundY) {
+    const limit = Math.max(4, Math.round(MAX_MAGE_BEAMS * this.qualityScale));
+    let slot = null;
+    for (let i = 0; i < limit; i++) {
+      if (!this.mageBeamPool[i].active) {
+        slot = this.mageBeamPool[i];
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.mageBeamPool[0];
+      for (let i = 1; i < limit; i++) {
+        if (this.mageBeamPool[i].age > slot.age) slot = this.mageBeamPool[i];
+      }
+    }
+
+    const element = payload.element ?? MagicElement.Fire;
+    const appearance = MAGE_VISUALS[element] || MAGE_VISUALS[MagicElement.Fire];
+    const colors = MAGE_ORB_PALETTES[element] || MAGE_ORB_PALETTES[MagicElement.Fire];
+    const facing = payload.facing || (payload.side === 1 ? -1 : 1);
+    const mx = gameToWorldX(payload.fromX);
+    const mz = laneToWorldZ(payload.fromLaneOffset ?? 0);
+    let baseY;
+    if (payload.spectating && this._lastSpectatorSampler && sim?.fieldSpectators) {
+      const spec = sim.fieldSpectators.find((u) => u?.alive && Math.abs(u.x - payload.fromX) < 1.5);
+      baseY = spec ? this._lastSpectatorSampler(spec) : undefined;
+    }
+    if (baseY === undefined && this._lastTerrainSampler) {
+      baseY = this._lastTerrainSampler(sim, mx, mz);
+    }
+    if (baseY === undefined) {
+      baseY = payload.fromY !== undefined ? gameToWorldY(payload.fromY) : getGroundY(mx, mz);
+    }
+
+    const sx = mx + facing * 0.65;
+    const sy = baseY + 2.75;
+    const sz = mz;
+    const ez = laneToWorldZ(payload.laneOffset ?? 0);
+    const ex = gameToWorldX(payload.x ?? payload.fromX);
+    const ey = (payload.y !== undefined ? gameToWorldY(payload.y) : getGroundY(ex, ez)) + 0.45;
+    const dist = Math.hypot(ex - sx, ez - sz);
+    const isAttack = payload.attack !== false;
+    const arcFactor = isAttack ? Math.max(0.32, appearance.arc * 1.65) : Math.max(0.22, appearance.arc);
+    const arcLift = Math.max(2.6, dist * arcFactor) + (Math.random() - 0.5) * 1.1;
+
+    slot.active = true;
+    slot.age = 0;
+    slot.flightDuration = Math.max(0.34, Math.min(0.56, 0.24 + dist * 0.012));
+    slot.fadeDuration = 0.52;
+    slot.impacted = false;
+    slot.element = element;
+    slot.side = payload.side ?? 0;
+    slot.attack = isAttack;
+    slot.sx = sx;
+    slot.sy = sy;
+    slot.sz = sz;
+    slot.midX = (sx + ex) * 0.5;
+    slot.midY = Math.max(sy, ey) + arcLift;
+    slot.midZ = (sz + ez) * 0.5 + (Math.random() - 0.5) * 1.1;
+    slot.ex = ex;
+    slot.ey = ey;
+    slot.ez = ez;
+    slot.sparkAccum = 0;
+    slot.smokeAccum = 0;
+    slot.seed = Math.random() * Math.PI * 2;
+    slot.swirlAmp = isAttack ? 0.38 : 0.18;
+    slot.g.visible = true;
+
+    this._spawnSparks(sx, sy, sz, colors, {
+      count: 6,
+      direction: facing,
+      spread: 1.1,
+      speed: 6.2,
+      lift: 4.5,
+      stretch: 2.2,
+      gravity: 7,
+      life: 0.34,
+      size: 0.9,
+    });
+    if (this.qualityScale >= 0.5) {
+      for (let i = 0; i < 2; i++) {
+        if (this.smokePuffs.length >= MAX_SMOKE) this.smokePuffs.shift();
+        const life = 0.36 + Math.random() * 0.2;
+        this.smokePuffs.push({
+          x: sx + (Math.random() - 0.5) * 0.25,
+          y: sy + (Math.random() - 0.5) * 0.25,
+          z: sz + (Math.random() - 0.5) * 0.25,
+          vx: facing * (1.2 + Math.random() * 1.2) + (Math.random() - 0.5) * 0.8,
+          vy: 0.8 + Math.random() * 1.4,
+          vz: (Math.random() - 0.5) * 1.0,
+          life,
+          maxLife: life,
+          startSize: 0.18,
+          endSize: 0.58,
+          colorStart: colors[1],
+          colorEnd: 0x94a3b8,
+          rot: Math.random() * Math.PI,
+          spin: (Math.random() - 0.5) * 1.5,
+        });
+      }
+    }
+  }
+
+  _spawnFireworkBurst(wx, wy, wz, colors, isAttack) {
+    const count = Math.max(6, Math.round((isAttack ? 20 : 10) * this.qualityScale));
+    for (let i = 0; i < count; i++) {
+      if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const speed = 7.5 + Math.random() * 5.0;
+      const sinP = Math.sin(phi);
+      const life = 0.55 + Math.random() * 0.3;
+      this.sparks.push({
+        x: wx,
+        y: wy,
+        z: wz,
+        vx: Math.cos(theta) * sinP * speed,
+        vy: Math.cos(phi) * speed + 1.4,
+        vz: Math.sin(theta) * sinP * speed,
+        life,
+        maxLife: life,
+        size: (isAttack ? 1.15 : 0.85) * (0.75 + Math.random() * 0.5),
+        stretch: 2.6 + Math.random() * 1.0,
+        gravity: 8.5,
+        drag: 3.2 + Math.random() * 1.0,
+        colorStart: colors[0],
+        colorMid: colors[1],
+        colorEnd: colors[2],
+      });
+    }
+    this.spawnWardRing(wx, wy, wz, colors[0], isAttack ? 2.6 : 1.8, { duration: 0.38, vertical: true });
+  }
+
+  _updateMageOrbs(dt, sim, getTerrainWorldY, getSpectatorY) {
+    this._lastTerrainSampler = getTerrainWorldY;
+    this._lastSpectatorSampler = getSpectatorY;
+
+    const trailGeo = this.mageTrailLines.geometry;
+    const posAttr = trailGeo.getAttribute('position');
+    const colAttr = trailGeo.getAttribute('color');
+    const positions = posAttr.array;
+    const vColors = colAttr.array;
+    const lowVfx = this.qualityScale < 0.3;
+    const medVfx = this.qualityScale < 0.8;
+    const segCount = lowVfx ? 8 : medVfx ? 14 : MAGE_TRAIL_SEGMENTS;
+    const trailCount = Math.max(4, Math.round(MAGE_ARC_CUBES * this.qualityScale));
+    const ptA = this._magePtA;
+    const ptB = this._magePtB;
+    const cStart = this._mageColorA;
+    const cEnd = this._mageColorB;
+    let vertIdx = 0;
+    const maxVerts = MAX_MAGE_BEAMS * MAGE_TRAIL_SEGMENTS * 2;
+    const sparkStep = 0.028 / Math.max(0.35, this.qualityScale);
+
+    for (let i = 0; i < MAX_MAGE_BEAMS; i++) {
+      const slot = this.mageBeamPool[i];
+      if (!slot.active) {
+        slot.g.visible = false;
+        continue;
+      }
+
+      slot.age += dt;
+      if (slot.age >= slot.flightDuration + slot.fadeDuration) {
+        slot.active = false;
+        slot.g.visible = false;
+        continue;
+      }
+
+      const colors = MAGE_ORB_PALETTES[slot.element] || MAGE_ORB_PALETTES[MagicElement.Fire];
+      const [coreColor, glowColor, tailColor] = colors;
+      const inFlight = slot.age < slot.flightDuration;
+      const progress = Math.min(1, slot.age / slot.flightDuration);
+      const fadeP = inFlight ? 0 : Math.min(1, (slot.age - slot.flightDuration) / slot.fadeDuration);
+      const earth = slot.element === MagicElement.Earth;
+      const poison = slot.element === MagicElement.Poison;
+      const ice = slot.element === MagicElement.Ice;
+      const wind = slot.element === MagicElement.Wind;
+
+      if (!slot.impacted && !inFlight) {
+        slot.impacted = true;
+        this._spawnMagicImpact(slot.ex, slot.ey, slot.ez, slot.element, slot.side, false);
+        this._spawnFireworkBurst(slot.ex, slot.ey, slot.ez, colors, slot.attack);
+      }
+
+      if (inFlight) {
+        const castFade = Math.max(0, 1 - progress / 0.35);
+        slot.castFlare.position.set(slot.sx, slot.sy, slot.sz);
+        slot.castFlare.rotation.set(this.time * 5.0, this.time * 6.5, 0);
+        slot.castFlare.scale.setScalar(0.32 + castFade * 0.52);
+        slot.flareMat.color.setHex(glowColor);
+        slot.flareMat.opacity = castFade * 0.95;
+        slot.castFlare.visible = castFade > 0.02;
+
+        this._sampleMageOrbArc(ptA, slot, progress);
+        const pulse = (earth ? 0.88 : poison ? 0.68 : 0.76) + Math.sin(this.time * 18 + i) * 0.1;
+        slot.fireCore.position.copy(ptA);
+        slot.fireCore.rotation.set(this.time * 7, this.time * 9, this.time * 5);
+        slot.fireCore.scale.set(pulse * (wind || ice ? 1.5 : 1), pulse * (wind ? 0.65 : 1), pulse);
+        slot.fireCoreMat.color.setHex(coreColor);
+        slot.fireCoreMat.opacity = 0.98;
+        slot.fireCore.visible = true;
+
+        slot.fireHalo.position.copy(ptA);
+        slot.fireHalo.rotation.set(-this.time * 4, this.time * 5, 0);
+        slot.fireHalo.scale.copy(slot.fireCore.scale).multiplyScalar(1.65);
+        slot.fireHaloMat.color.setHex(glowColor);
+        slot.fireHaloMat.opacity = 0.62;
+        slot.fireHalo.visible = true;
+
+        slot.orbRing.position.copy(ptA);
+        slot.orbRing.rotation.set(this.time * 6 + slot.seed, this.time * 8, this.time * 5);
+        const ringSz = 0.88 + Math.sin(this.time * 16 + i) * 0.14;
+        slot.orbRing.scale.set(ringSz, ringSz, ringSz);
+        slot.orbRingMat.color.setHex(glowColor);
+        slot.orbRingMat.opacity = 0.95;
+        slot.orbRing.visible = true;
+
         slot.arcMat.color.setHex(glowColor);
-        slot.arcMat.opacity = alpha * (poison ? 0.57 : 0.78);
-        const trailStart = Math.max(0, progress - appearance.trail);
-        const trailCount = Math.max(3, Math.round(MAGE_ARC_CUBES * this.qualityScale));
+        slot.arcMat.opacity = 0.92;
+        const beadStart = Math.max(0, progress - 0.32);
         for (let c = 0; c < slot.arcCubes.length; c++) {
           const cube = slot.arcCubes[c];
           cube.visible = c < trailCount;
           if (!cube.visible) continue;
-          const fraction = c / (trailCount - 1);
-          placeOnArc(cube.position, trailStart + (progress - trailStart) * fraction);
-          const size = 0.13 + fraction * 0.25;
-          if (poison) {
-            cube.position.z += Math.sin(this.time * 8 + c * 1.7) * (1 - fraction) * 0.45;
-            cube.position.y += Math.cos(this.time * 7 + c * 1.2) * 0.25;
-          }
-          cube.rotation.set(0, 0, wind || ice ? angle : this.time * 2 + c);
-          cube.scale.set(wind || ice ? size * 2.1 : size, size, size * (poison ? 1.2 : 0.85));
+          const frac = c / Math.max(1, trailCount - 1);
+          this._sampleMageOrbArc(cube.position, slot, beadStart + (progress - beadStart) * frac);
+          const sz = 0.1 + frac * 0.24;
+          cube.rotation.set(this.time * 4 + c, this.time * 5 + c, c);
+          cube.scale.setScalar(sz);
         }
-        placeOnArc(slot.fireCore.position, progress);
-        const pulse = (earth ? 0.86 : poison ? 0.58 : 0.66) + Math.sin(this.time * 15 + beamIdx) * 0.09;
-        slot.fireCore.rotation.set(earth ? this.time * 6 : 0, earth ? this.time * 5 : 0, wind || ice ? angle : this.time * 4);
-        slot.fireCore.scale.set(pulse * (wind || ice ? 1.8 : 1), pulse * (wind ? 0.4 : 1), pulse * (wind ? 0.55 : 1));
-        slot.fireCoreMat.color.setHex(earth ? glowColor : coreColor);
-        slot.fireCoreMat.opacity = alpha * 0.9;
-        slot.fireCore.visible = progress < 0.95;
-        slot.fireHalo.position.copy(slot.fireCore.position);
-        slot.fireHalo.rotation.copy(slot.fireCore.rotation);
-        slot.fireHalo.scale.copy(slot.fireCore.scale).multiplyScalar(poison ? 1.85 : 1.36);
-        slot.fireHaloMat.color.setHex(earth ? accentColor : glowColor);
-        slot.fireHaloMat.opacity = alpha * (poison ? 0.34 : 0.45);
-        slot.fireHalo.visible = progress < 0.95 && this.qualityScale >= 0.5;
-        const impact = Math.max(0, (progress - 0.52) / 0.48);
-        slot.star.position.set(ex, ey, ez);
+
+        slot.star.visible = false;
+        slot.impRing.visible = false;
+
+        slot.sparkAccum += dt;
+        while (slot.sparkAccum >= sparkStep) {
+          slot.sparkAccum -= sparkStep;
+          if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
+          const life = 0.36 + Math.random() * 0.26;
+          this.sparks.push({
+            x: ptA.x + (Math.random() - 0.5) * 0.2,
+            y: ptA.y + (Math.random() - 0.5) * 0.2,
+            z: ptA.z + (Math.random() - 0.5) * 0.2,
+            vx: (Math.random() - 0.5) * 2.6,
+            vy: -0.6 + (Math.random() - 0.5) * 2.4,
+            vz: (Math.random() - 0.5) * 2.6,
+            life,
+            maxLife: life,
+            size: 0.72 + Math.random() * 0.45,
+            stretch: 1.8 + Math.random() * 0.8,
+            gravity: 6.5,
+            drag: 2.2,
+            colorStart: coreColor,
+            colorMid: glowColor,
+            colorEnd: tailColor,
+          });
+        }
+
+        if (this.qualityScale >= 0.5) {
+          slot.smokeAccum += dt;
+          if (slot.smokeAccum >= 0.075) {
+            slot.smokeAccum -= 0.075;
+            if (this.smokePuffs.length >= MAX_SMOKE) this.smokePuffs.shift();
+            const life = 0.42 + Math.random() * 0.2;
+            this.smokePuffs.push({
+              x: ptA.x,
+              y: ptA.y,
+              z: ptA.z,
+              vx: (Math.random() - 0.5) * 0.7,
+              vy: 0.5 + Math.random() * 0.8,
+              vz: (Math.random() - 0.5) * 0.7,
+              life,
+              maxLife: life,
+              startSize: 0.14,
+              endSize: 0.48,
+              colorStart: glowColor,
+              colorEnd: 0x64748b,
+              rot: Math.random() * Math.PI,
+              spin: (Math.random() - 0.5) * 1.2,
+            });
+          }
+        }
+      } else {
+        slot.castFlare.visible = false;
+        slot.fireCore.visible = false;
+        slot.fireHalo.visible = false;
+        slot.orbRing.visible = false;
+        for (let c = 0; c < slot.arcCubes.length; c++) slot.arcCubes[c].visible = false;
+
+        const impP = Math.min(1, fadeP / 0.55);
+        const impAlpha = Math.max(0, 1 - impP);
+        slot.star.position.set(slot.ex, slot.ey, slot.ez);
         slot.star.rotation.set(this.time * 5.2, this.time * 3.6, 0);
-        slot.star.scale.setScalar(0.28 + impact * (earth ? 0.8 : 0.65));
+        slot.star.scale.setScalar(0.38 + impP * (earth ? 1.15 : 0.95));
         slot.starMat.color.setHex(coreColor);
-        slot.starMat.opacity = impact * alpha * 0.8;
-        slot.star.visible = impact > 0.05;
-        slot.impRing.position.set(ex, ey - 0.2, ez);
-        const ringScale = 0.32 + impact * 1.35;
+        slot.starMat.opacity = impAlpha * 0.9;
+        slot.star.visible = impAlpha > 0.02;
+
+        slot.impRing.position.set(slot.ex, slot.ey - 0.15, slot.ez);
+        const ringScale = 0.42 + impP * 2.1;
         slot.impRing.scale.set(ringScale, 1, ringScale);
         slot.impRingMat.color.setHex(glowColor);
-        slot.impRingMat.opacity = impact * alpha * 0.65;
-        slot.impRing.visible = impact > 0.05;
-        slot.g.visible = true;
+        slot.impRingMat.opacity = impAlpha * 0.78;
+        slot.impRing.visible = impAlpha > 0.02;
+      }
+
+      slot.g.visible = true;
+
+      // Append glowing shooting trajectory line segments
+      const tStart = inFlight ? Math.max(0, progress - 0.88) : Math.min(0.98, 0.12 + fadeP * 0.88);
+      const tEnd = inFlight ? progress : 1.0;
+      const lineAlpha = inFlight ? 0.95 : (1 - fadeP) * (1 - fadeP) * 0.85;
+      if (tEnd > tStart + 0.005 && lineAlpha > 0.01 && vertIdx + segCount * 2 <= maxVerts) {
+        cStart.setHex(tailColor);
+        cEnd.setHex(glowColor);
+        for (let s = 0; s < segCount; s++) {
+          const f0 = s / segCount;
+          const f1 = (s + 1) / segCount;
+          this._sampleMageOrbArc(ptA, slot, tStart + (tEnd - tStart) * f0);
+          this._sampleMageOrbArc(ptB, slot, tStart + (tEnd - tStart) * f1);
+          const a0 = f0 * f0 * lineAlpha;
+          const a1 = f1 * f1 * lineAlpha;
+
+          const p0 = vertIdx * 3;
+          positions[p0] = ptA.x;
+          positions[p0 + 1] = ptA.y;
+          positions[p0 + 2] = ptA.z;
+          const p1 = (vertIdx + 1) * 3;
+          positions[p1] = ptB.x;
+          positions[p1 + 1] = ptB.y;
+          positions[p1 + 2] = ptB.z;
+
+          const k0 = vertIdx * 4;
+          if (f0 < 0.78) {
+            const m = f0 / 0.78;
+            vColors[k0] = cStart.r + (cEnd.r - cStart.r) * m;
+            vColors[k0 + 1] = cStart.g + (cEnd.g - cStart.g) * m;
+            vColors[k0 + 2] = cStart.b + (cEnd.b - cStart.b) * m;
+          } else {
+            const m = (f0 - 0.78) / 0.22;
+            const headCol = this._color.setHex(coreColor);
+            vColors[k0] = cEnd.r + (headCol.r - cEnd.r) * m;
+            vColors[k0 + 1] = cEnd.g + (headCol.g - cEnd.g) * m;
+            vColors[k0 + 2] = cEnd.b + (headCol.b - cEnd.b) * m;
+          }
+          vColors[k0 + 3] = a0;
+
+          const k1 = (vertIdx + 1) * 4;
+          if (f1 < 0.78) {
+            const m = f1 / 0.78;
+            vColors[k1] = cStart.r + (cEnd.r - cStart.r) * m;
+            vColors[k1 + 1] = cStart.g + (cEnd.g - cStart.g) * m;
+            vColors[k1 + 2] = cStart.b + (cEnd.b - cStart.b) * m;
+          } else {
+            const m = (f1 - 0.78) / 0.22;
+            const headCol = this._color.setHex(coreColor);
+            vColors[k1] = cEnd.r + (headCol.r - cEnd.r) * m;
+            vColors[k1 + 1] = cEnd.g + (headCol.g - cEnd.g) * m;
+            vColors[k1 + 2] = cEnd.b + (headCol.b - cEnd.b) * m;
+          }
+          vColors[k1 + 3] = a1;
+
+          vertIdx += 2;
+        }
       }
     }
-    for (let i = beamIdx; i < MAX_MAGE_BEAMS; i++) this.mageBeamPool[i].g.visible = false;
+
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    trailGeo.setDrawRange(0, vertIdx);
+  }
+
+  _spawnElementalTerrainAmbient(sim, getTerrainWorldY) {
+    const radius = gameToWorldX(ELEMENTAL_TERRAIN_RADIUS) - gameToWorldX(0);
+    const ground = (x, z) => getTerrainWorldY?.(sim, x, z) ?? gameToWorldY(sim.terrainY[Math.round(worldToGameX(x))]);
+    for (let side = 0; side < 2; side++) {
+      const element = sim.elementalTerrain?.[side];
+      const visual = MAGE_VISUALS[element];
+      if (!visual || element === MagicElement.Earth) continue;
+      const worldX = gameToWorldX(ELEMENTAL_TERRAIN_CENTERS[side]);
+      const { colors, icon } = visual;
+      if (element === MagicElement.Wind) {
+        const y = ground(worldX, 0);
+        this.spawnWardRing(worldX, y + 0.65, 0, colors[1], radius, { duration: 0.72, spin: 2.5 });
+        this.spawnWardRing(worldX, y + 2.5, 0, colors[0], radius * 0.7, { duration: 0.68, spin: 3.2, angle: Math.PI / 4 });
+        continue;
+      }
+      for (const offset of [-0.7, 0, 0.7]) {
+        const x = worldX + radius * offset;
+        const z = (Math.random() - 0.5) * 12;
+        const y = ground(x, z);
+        if (element === MagicElement.Ice) {
+          this.spawnIconParticles(x, y + 3.5, z, icon, 2, { colorHex: colors[0], scale: 0.85, vyBase: -1.9, duration: 1.35, spread: 1.0 });
+        } else if (element === MagicElement.Poison) {
+          this.spawnIconParticles(x, y + 0.4, z, icon, 2, { colorHex: colors[1], scale: 1.6, vyBase: 0.55, duration: 1.25, spread: 1.3 });
+        } else {
+          this._spawnSparks(x, y + 0.2, z, colors, { count: 3, speed: 1.5, lift: 2.8, stretch: 3, life: 0.4, size: 1.1 });
+        }
+      }
+    }
   }
 
   _updateTornadoParticles(sim, getTerrainWorldY) {
@@ -2073,7 +2552,7 @@ export class VfxSystem3D {
     }
   }
 
-  sync(sim, dt, getTerrainWorldY = null) {
+  sync(sim, dt, getTerrainWorldY = null, getSpectatorY = null) {
     this.time += dt;
     this._trailSpawnAccum += dt;
     this._syncRound(sim);
@@ -2510,8 +2989,8 @@ export class VfxSystem3D {
       }
     }
 
-    // 3. Mage Arcane Beams
-    this._syncMageVisuals(sim, getTerrainWorldY);
+    // 3. Mage Firework Orbs & Glowing Trajectory Lines
+    this._updateMageOrbs(dt, sim, getTerrainWorldY, getSpectatorY);
 
     // 4. Right-angle voxel thunderbolts from sim.thunderFlash [left, right] + sim.lightningTimer
     if (Array.isArray(sim.thunderFlash)) {
@@ -2667,33 +3146,7 @@ export class VfxSystem3D {
       this._flushInstanced(this.snowMesh, snowCount);
     }
 
-    // 6a2. Low-lying voxel Fog mist puffs during WeatherKind.Fog
-    if (this.qualityScale < 0.3) {
-      this.fogPuffMesh.visible = false;
-      this.fogPuffMat.opacity = 0;
-    } else {
-      const targetFogOp = weather === WeatherKind.Fog ? 0.24 : 0.0;
-      this.fogPuffMat.opacity += (targetFogOp - this.fogPuffMat.opacity) * Math.min(1, dt * 1.8);
-      this.fogPuffMesh.visible = this.fogPuffMat.opacity > 0.01;
-      if (this.fogPuffMesh.visible) {
-        const fogCount = Math.max(1, Math.floor(MAX_FOG_PUFFS * this.qualityScale));
-        this.fogPuffMesh.count = fogCount;
-        for (let i = 0; i < fogCount; i++) {
-          const p = this.fogPuffSeeds[i];
-          p.x += (p.speed + wind * 0.4) * dt;
-          if (p.x > 52) p.x = -52;
-          if (p.x < -52) p.x = 52;
-          this._dummy.position.set(p.x, p.y + Math.sin(this.time * 0.5 + i) * 0.4, p.z);
-          this._dummy.rotation.set(0, 0, 0);
-          this._dummy.scale.set(p.sx, p.sy, 1.0);
-          this._dummy.updateMatrix();
-          this.fogPuffMesh.setMatrixAt(i, this._dummy.matrix);
-        }
-        this._flushInstanced(this.fogPuffMesh, fogCount);
-      }
-    }
-
-    // 6a3. Falling Voxel Meteors synced to sim.meteors
+    // Falling Voxel Meteors synced to sim.meteors
     const meteors = sim.meteors || [];
     for (let i = 0; i < this.meteorPool.length; i++) {
       const slot = this.meteorPool[i];
@@ -2716,11 +3169,66 @@ export class VfxSystem3D {
 
     this._updateTornadoParticles(sim, getTerrainWorldY);
 
+    this._elementalAmbientTimer = (this._elementalAmbientTimer ?? 0) - dt;
+    if (this._elementalAmbientTimer <= 0 && sim.state === RunState.Fighting) {
+      this._elementalAmbientTimer = this.qualityScale < 0.3 ? 0.55 : 0.36;
+      this._spawnElementalTerrainAmbient(sim, getTerrainWorldY);
+    }
+
+    // 6a. Ambient ground & commander zone particles (throttled, defensive optional chaining)
+    this._zoneAmbientAccum = (this._zoneAmbientAccum ?? 0) + dt;
+    if (this._zoneAmbientAccum >= 0.24 && this.qualityScale >= 0.3) {
+      this._zoneAmbientAccum = 0;
+      const zones = sim?.groundZones;
+      if (Array.isArray(zones)) {
+        for (let i = 0; i < zones.length; i++) {
+          const z = zones[i];
+          if (!z || !z.active || (z.timer ?? z.ttl ?? 0) <= 0) continue;
+          const zx = gameToWorldX(z.x ?? 200);
+          const zy = getTerrainWorldY ? getTerrainWorldY(sim, zx, 0) : 0.25;
+          const isPoison = z.kind === 'poison' || z.kind === 'poisonMud' || z.kind === 'poison_mud';
+          this.spawnIconParticles(zx + (Math.random() - 0.5) * 3.2, zy + 0.25, (Math.random() - 0.5) * 3.0, isPoison ? 'poison' : 'flame', 1, {
+            spread: 1.4,
+            scale: 0.62,
+            vyBase: 1.1,
+            duration: 0.65,
+          });
+        }
+      }
+      const cStates = sim?.commanderState;
+      if (Array.isArray(cStates)) {
+        for (let side = 0; side < cStates.length; side++) {
+          const st = cStates[side];
+          if (!st) continue;
+          const activeZones = [
+            { active: st.sanctuaryTimer > 0, x: st.sanctuaryX ?? 200, radius: 56, kind: 'heal', color: 0x4ade80 },
+            { active: st.fireWallTimer > 0, x: 200, radius: 42, kind: 'flame', color: 0xf97316 },
+            { active: st.poisonCloudTimer > 0, x: st.poisonCloudX ?? 200, radius: 48, kind: 'poison', color: 0x84cc16 },
+            { active: st.starZoneTimer > 0, x: st.starZoneX ?? 200, radius: 52, kind: 'enchant', color: 0xc084fc },
+          ];
+          for (const entry of activeZones) {
+            if (!entry.active) continue;
+            const zx = gameToWorldX(entry.x);
+            const zy = getTerrainWorldY ? getTerrainWorldY(sim, zx, 0) : 0.35;
+            const rad = Math.max(2.2, Math.min(14, entry.radius * 0.14));
+            this.spawnWardRing(zx, zy + 0.2, 0, entry.color, rad, { duration: 0.42, spin: 0.5 });
+            this.spawnIconParticles(zx, zy + 0.6, 0, entry.kind, 2, {
+              colorHex: entry.color,
+              spread: rad * 0.65,
+              scale: 0.65,
+              vyBase: 1.2,
+              duration: 0.65,
+            });
+          }
+        }
+      }
+    }
+
     // 6b. Blocky projectile trail voxel cubes (arrow pixels / rising flame cubes / boulder smoke cubes)
     const arrows = sim.arrows || [];
     let tIdx = 0;
-    const emitFlameCube = this._trailSpawnAccum >= 0.06;
-    if (emitFlameCube) this._trailSpawnAccum = 0;
+    const emitTrailSparks = this._trailSpawnAccum >= 0.06;
+    if (emitTrailSparks) this._trailSpawnAccum = 0;
 
     const lowVfx = this.qualityScale < 0.3;
     const medVfx = this.qualityScale < 0.8;
@@ -2733,20 +3241,26 @@ export class VfxSystem3D {
       const wz = laneToWorldZ(a.laneOffset ?? 0);
       const vx = (a.vx ?? 1) * 0.011;
       const vy = -(a.vy ?? 0) * 0.011;
+      const vz = a.fromSpectator ? laneToWorldZ(a.laneSpeed) * 0.044 : 0;
 
       const isFire = a.kind === ArrowKind.Fire;
       const isIce = a.kind === ArrowKind.Ice;
       const isPoison = a.kind === ArrowKind.Poison;
+      const isThunder = a.kind === ArrowKind.Thunder;
+      const isEarth = a.kind === ArrowKind.Earth;
+      const isWind = a.kind === ArrowKind.Wind;
       const isBoulder = a.kind === ArrowKind.Boulder;
-      const isSpecial = isBoulder || isFire || isIce || isPoison;
+      const visual = MAGE_VISUALS[ARROW_MAGIC_ELEMENT[a.kind]];
+      const isElemental = Boolean(visual);
+      const isSpecial = isBoulder || isElemental;
       const stepCount = lowVfx ? (isSpecial ? 1 : 0) : medVfx ? (isSpecial ? 2 : 1) : (isSpecial ? 3 : 2);
 
       for (let s = 0; s < stepCount && tIdx < maxTrailCubes; s++) {
-        const dist = (s + 1) * (isBoulder ? 1.2 : (isFire || isIce || isPoison) ? 1.0 : 0.9);
-        const sc = (isBoulder ? 1.65 : (isFire || isIce || isPoison) ? 1.05 : 0.65) * (1 - s * 0.24);
-        this._dummy.position.set(wx - vx * dist, wy - vy * dist, wz);
+        const dist = (s + 1) * (isBoulder ? 1.2 : isWind ? 1.45 : isElemental ? 1.0 : 0.9);
+        const sc = (isBoulder ? 1.65 : isElemental ? 1.05 : 0.65) * (1 - s * 0.24);
+        this._dummy.position.set(wx - vx * dist, wy - vy * dist, wz - vz * dist);
         this._dummy.rotation.set(0, 0, 0);
-        this._dummy.scale.setScalar(sc);
+        this._dummy.scale.set(sc, isWind ? sc * 0.4 : sc, sc);
         this._dummy.updateMatrix();
         this.trailMesh.setMatrixAt(tIdx, this._dummy.matrix);
 
@@ -2756,6 +3270,8 @@ export class VfxSystem3D {
           this._color.setHex(s === 0 ? 0xe0f2fe : s === 1 ? 0x38bdf8 : 0x0284c7);
         } else if (isPoison) {
           this._color.setHex(s === 0 ? 0xd9f99d : s === 1 ? 0x4ade80 : 0x16a34a);
+        } else if (visual) {
+          this._color.setHex(visual.colors[s]);
         } else if (isBoulder) {
           this._color.setHex(s === 0 ? 0x78716c : s === 1 ? 0x57534e : 0x292524);
         } else {
@@ -2766,23 +3282,24 @@ export class VfxSystem3D {
       }
 
       // Spawn pixelated sparks off elemental arrows
-      if ((isFire || isIce || isPoison) && emitFlameCube && this.sparks.length < MAX_SPARKS) {
+      if (visual && emitTrailSparks && this.sparks.length < MAX_SPARKS) {
+        const { colors } = visual;
         this.sparks.push({
           x: wx,
           y: wy,
           z: wz,
-          vx: (Math.random() - 0.5) * 1.2,
-          vy: isIce ? -1.4 : 2.2 + Math.random() * 2.0,
+          vx: isWind ? -vx * 2.5 : (Math.random() - 0.5) * 1.2,
+          vy: isIce || isEarth ? -1.4 : 2.2 + Math.random() * 2.0,
           vz: (Math.random() - 0.5) * 0.8,
           life: 0.32,
           maxLife: 0.32,
-          size: 0.72,
-          stretch: 1.0,
-          gravity: isIce ? 2.5 : -1.2,
+          size: 0.95,
+          stretch: isThunder || isWind ? 2.8 : 1.0,
+          gravity: isEarth ? 10 : isIce ? 2.5 : -1.2,
           drag: 1.5,
-          colorStart: isFire ? 0xfef08a : isIce ? 0xe0f2fe : 0xd9f99d,
-          colorMid: isFire ? 0xf97316 : isIce ? 0x38bdf8 : 0x4ade80,
-          colorEnd: isFire ? 0x52525b : isIce ? 0x0284c7 : 0x14532d,
+          colorStart: colors[0],
+          colorMid: colors[1],
+          colorEnd: colors[2],
         });
       }
     }
@@ -3041,8 +3558,6 @@ export class VfxSystem3D {
     this.windMat.dispose();
     this.snowMesh.geometry.dispose();
     this.snowMat.dispose();
-    this.fogPuffMesh.geometry.dispose();
-    this.fogPuffMat.dispose();
     this._meteorCoreMat.dispose();
     this._meteorRockMat.dispose();
     this._meteorGlowMat.dispose();
@@ -3087,10 +3602,13 @@ export class VfxSystem3D {
       b.arcMat.dispose();
       b.fireCoreMat.dispose();
       b.fireHaloMat.dispose();
+      b.orbRingMat.dispose();
       b.flareMat.dispose();
       b.starMat.dispose();
       b.impRingMat.dispose();
     });
+    this.mageTrailLines.geometry.dispose();
+    this.mageTrailLines.material.dispose();
     this._thunderCubeMesh.geometry.dispose();
     this._thunderCubeMesh.material.dispose();
     for (const tex of this._popupTexCache.values()) tex.dispose();

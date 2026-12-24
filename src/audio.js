@@ -9,8 +9,7 @@
 
 import { GAME_WIDTH } from './constants.js';
 
-const SFX_VER = '202612221811';
-const sfxUrl = (file) => `./assets/sfx/${file}?v=${SFX_VER}`;
+const sfxUrl = (file) => `./assets/sfx/${file}`;
 const BGM_PLAYLIST = [
   sfxUrl('bgm_1.mp3'),
   sfxUrl('bgm_2.mp3'),
@@ -99,6 +98,30 @@ const SFX_CONFIG = {
   volley_boost:  { url: sfxUrl('volley_boost.mp3'),  gain: 0.65, jitter: 0.05 },
   castle_fire_rain: { url: sfxUrl('volley_boost.mp3'), gain: 0.72, jitter: 0.05 },
   gust_shift:    { url: sfxUrl('gust_shift.mp3'),    gain: 0.52, jitter: 0.04 },
+};
+
+const COMMANDER_SKILL_SFX = {
+  shield: 'ward',
+  sanctuary: 'heal',
+  fortify: 'ward',
+  awaken: 'charge_shout',
+  snipe: 'volley_boost',
+  fire_wall: 'explosion',
+  freeze: 'ward',
+  poison_cloud: 'strategy',
+  charge: 'charge_shout',
+  recruit: 'strategy',
+  blitz: 'charge_shout',
+  wind: 'gust_shift',
+  thunder: 'thunder',
+  dragon_dive: 'dragon_fire',
+  star_circle: 'ward',
+  troll_frenzy: 'explosion',
+  dice: 'strategy',
+  mirror: 'strategy',
+  blood_rage: 'charge_shout',
+  phalanx: 'ward',
+  arcane_curtain: 'ward',
 };
 
 function clamp(v, lo, hi) {
@@ -387,8 +410,62 @@ export class GameAudio {
     source.start(ctx.currentTime+0.13);
   }
 
+  playMatchupTick(side = 0) {
+    if (!this._unlocked || this._muted || this._sfxVolume <= 0) return;
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = side === 0 ? 'triangle' : 'square';
+    const baseFreq = side === 0 ? 520 : 620;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.18, now + 0.036);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(side === 0 ? 0.16 : 0.1, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.042);
+    osc.connect(gain);
+    if (typeof ctx.createStereoPanner === 'function') {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = side === 0 ? -0.45 : 0.45;
+      gain.connect(pan).connect(this._sfxGain);
+    } else {
+      gain.connect(this._sfxGain);
+    }
+    osc.start(now);
+    osc.stop(now + 0.046);
+  }
+
+  playMatchupLock(finalLock = false) {
+    if (!this._unlocked || this._muted || this._sfxVolume <= 0) return;
+    const ctx = this._ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const notes = finalLock ? [523.25, 659.25, 783.99] : [440, 659.25];
+    const step = finalLock ? 0.055 : 0.06;
+    const dur = finalLock ? 0.24 : 0.17;
+    notes.forEach((freq, idx) => {
+      const t = now + idx * step;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = finalLock && idx === 2 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(finalLock ? 0.14 : 0.18, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain).connect(this._sfxGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    });
+  }
+
   handleEvent(type, payload = {}) {
     if (!this._unlocked || this._muted || this._sfxVolume <= 0) return;
+    if (type === 'commander_skill') {
+      type = COMMANDER_SKILL_SFX[payload.kind] || 'strategy';
+    } else if (type === 'chain_lightning') {
+      type = 'lightning';
+    }
     if (type === 'castle_hit' || type === 'unit_die') this._applaud(1-payload.side, payload.destroyed);
     if (type === 'charge_shout') this._applaud(payload.side, false);
     if (type === 'round_win' || type === 'game_over') this._applaud(type === 'round_win' ? 0 : 1, true);

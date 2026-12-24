@@ -1,6 +1,7 @@
 export const GAME_WIDTH = 400;
 // Preserve save coordinates and ballistic calculations on the original grid.
 export const FIELD_COLUMNS = 100;
+export const FIELD_ROWS = 19;
 export const TERRAIN_PROFILES = [
   ['rolling', '起伏原野'], ['valley', '夹谷'], ['hills', '中央丘陵'],
   ['steps', '断阶'], ['slope', '长斜坡'], ['terraces', '岩石梯田'],
@@ -53,7 +54,8 @@ export const WALL_ARCHER_INTERVAL = 0.8;
 export const WALL_ARCHER_DAMAGE = 5;
 
 export const DRAGON_AIR_DAMAGE = 18;
-export const DRAGON_AIR_RANGE = 20.0;
+export const DRAGON_AIR_RANGE = 56.0;
+export const DRAGON_AIR_STANDOFF = 42.0;
 export const DRAGON_BREATH_RADIUS = 34.0;
 export const DRAGON_WIND_SPEED_FACTOR = 0.35;
 export const DRAGON_RAIN_DAMAGE_PERCENT = 75;
@@ -72,10 +74,13 @@ export const Role = Object.freeze({
   Cavalry: 1,
   Bow: 2,
   Mage: 3,
+  Warlock: 3,
   DragonRider: 4,
+  Infantry: 5,
+  Priest: 6,
 });
 
-export const ROLE_COUNT = 5;
+export const ROLE_COUNT = 7;
 
 export const ROLE_META = Object.freeze([
   Object.freeze({
@@ -85,10 +90,10 @@ export const ROLE_META = Object.freeze([
     nameZh: '盾',
     nameEn: 'Shield',
     color: '#4ea8de',
-    hp: 90,
+    hp: 110,
     damage: 6,
     attackInterval: 1.2,
-    moveSpeed: 16.0,
+    moveSpeed: 18.5,
     range: 12.0,
     trainingTime: 3.0,
     populationCost: 4,
@@ -100,13 +105,13 @@ export const ROLE_META = Object.freeze([
     nameZh: '骑',
     nameEn: 'Cavalry',
     color: '#f4a261',
-    hp: 85,
-    damage: 14,
+    hp: 120,
+    damage: 18,
     attackInterval: 0.9,
     moveSpeed: 60.0,
     range: 16.0,
     trainingTime: 5.0,
-    populationCost: 6,
+    populationCost: 5,
   }),
   Object.freeze({
     id: Role.Bow,
@@ -117,24 +122,24 @@ export const ROLE_META = Object.freeze([
     color: '#52b788',
     hp: 45,
     damage: 6,
-    attackInterval: 0.5,
+    attackInterval: 0.62,
     moveSpeed: 12.0,
-    range: 125.0,
+    range: 112.0,
     trainingTime: 3.5,
     populationCost: 4,
   }),
   Object.freeze({
-    id: Role.Mage,
-    key: 'Mage',
-    symbol: 'M',
-    nameZh: '魔',
-    nameEn: 'Mage',
+    id: Role.Warlock,
+    key: 'Warlock',
+    symbol: 'W',
+    nameZh: '术',
+    nameEn: 'Warlock',
     color: '#9b5de5',
-    hp: 55,
+    hp: 50,
     damage: 12,
-    attackInterval: 1.6,
-    moveSpeed: 9.0,
-    range: 65.0,
+    attackInterval: 1.75,
+    moveSpeed: 9.5,
+    range: 72.0,
     trainingTime: 6.0,
     populationCost: 6,
   }),
@@ -145,13 +150,43 @@ export const ROLE_META = Object.freeze([
     nameZh: '龙',
     nameEn: 'Dragon Rider',
     color: '#e63946',
-    hp: 140,
+    hp: 130,
     damage: 24,
     attackInterval: 1.2,
     moveSpeed: 24.0,
     range: 110.0,
-    trainingTime: 12.0,
+    trainingTime: 9.5,
     populationCost: 12,
+  }),
+  Object.freeze({
+    id: Role.Infantry,
+    key: 'Infantry',
+    symbol: 'I',
+    nameZh: '步',
+    nameEn: 'Infantry',
+    color: '#38bdf8',
+    hp: 70,
+    damage: 9,
+    attackInterval: 0.85,
+    moveSpeed: 22.0,
+    range: 13.0,
+    trainingTime: 2.0,
+    populationCost: 3,
+  }),
+  Object.freeze({
+    id: Role.Priest,
+    key: 'Priest',
+    symbol: 'P',
+    nameZh: '牧',
+    nameEn: 'Priest',
+    color: '#fde047',
+    hp: 55,
+    damage: 0,
+    attackInterval: 1.8,
+    moveSpeed: 10.0,
+    range: 72.0,
+    trainingTime: 5.5,
+    populationCost: 5,
   }),
 ]);
 
@@ -206,6 +241,9 @@ export const ArrowKind = Object.freeze({
   Boulder: 2,
   Ice: 3,
   Poison: 4,
+  Thunder: 5,
+  Earth: 6,
+  Wind: 7,
 });
 
 export const MagicElement = Object.freeze({
@@ -214,9 +252,19 @@ export const MagicElement = Object.freeze({
   Ice: 2,
   Earth: 3,
   Wind: 4,
+  Thunder: 5,
 });
 
-export const MAGIC_ELEMENT_COUNT = 5;
+export const MAGIC_ELEMENT_COUNT = 6;
+
+export const ARROW_MAGIC_ELEMENT = Object.freeze({
+  [ArrowKind.Fire]: MagicElement.Fire,
+  [ArrowKind.Ice]: MagicElement.Ice,
+  [ArrowKind.Poison]: MagicElement.Poison,
+  [ArrowKind.Thunder]: MagicElement.Thunder,
+  [ArrowKind.Earth]: MagicElement.Earth,
+  [ArrowKind.Wind]: MagicElement.Wind,
+});
 
 export const MAGIC_ELEMENT_META = Object.freeze([
   Object.freeze({
@@ -224,7 +272,7 @@ export const MAGIC_ELEMENT_META = Object.freeze([
     key: 'Fire',
     nameZh: '火魔法',
     shortZh: '火',
-    effectZh: '+攻击',
+    effectZh: '高伤害',
     color: '#f97316',
     hex: 0xf97316,
   }),
@@ -242,7 +290,7 @@ export const MAGIC_ELEMENT_META = Object.freeze([
     key: 'Ice',
     nameZh: '冰魔法',
     shortZh: '冰',
-    effectZh: '冻结',
+    effectZh: '冻结后减速',
     color: '#38bdf8',
     hex: 0x38bdf8,
   }),
@@ -251,7 +299,7 @@ export const MAGIC_ELEMENT_META = Object.freeze([
     key: 'Earth',
     nameZh: '土魔法',
     shortZh: '土',
-    effectZh: '掩体墙',
+    effectZh: '降低攻速，召唤阻挡地面单位的土墙',
     color: '#d97706',
     hex: 0xd97706,
   }),
@@ -264,7 +312,28 @@ export const MAGIC_ELEMENT_META = Object.freeze([
     color: '#14b8a6',
     hex: 0x14b8a6,
   }),
+  Object.freeze({
+    id: MagicElement.Thunder,
+    key: 'Thunder',
+    nameZh: '雷魔法',
+    shortZh: '雷',
+    effectZh: '连锁伤害',
+    color: '#a78bfa',
+    hex: 0xa78bfa,
+  }),
 ]);
+
+export const ELEMENTAL_TERRAIN_CENTERS = [146, GAME_WIDTH - 146];
+export const ELEMENTAL_TERRAIN_RADIUS = 22;
+export const EARTH_WALL_HALF_WIDTH = 9;
+export const EARTH_WALL_HEIGHT = 26;
+export const ELEMENTAL_TERRAIN_META = Object.freeze({
+  [MagicElement.Ice]: { name: '雪地', effect: '减慢进入区域的敌军移速' },
+  [MagicElement.Poison]: { name: '毒沼泽', effect: '向进入区域的敌军施加持续中毒' },
+  [MagicElement.Earth]: { name: '土围墙', effect: '预置一堵可摧毁的土墙，阻挡双方地面单位和低空弹道' },
+  [MagicElement.Thunder]: { name: '雷击区', effect: '每两秒落雷，打击区域内的敌军' },
+  [MagicElement.Wind]: { name: '旋风带', effect: '每两秒将区域内的敌军吹退' },
+});
 
 export const WeatherKind = Object.freeze({
   Clear: 0,
@@ -272,14 +341,12 @@ export const WeatherKind = Object.freeze({
   Storm: 2,
   MeteorShower: 3,
   Snow: 4,
-  Fog: 5,
   Tornado: 6,
 });
 
-export const WEATHER_COUNT = 7;
+export const WEATHER_KINDS = Object.freeze(Object.values(WeatherKind));
 
 export const SNOW_ATTACK_RATE_MULT = 0.65;
-export const FOG_MOVE_SPEED_MULT = 0.60;
 export const MAX_METEORS = 8;
 export const METEOR_EXPLOSION_RADIUS = 22.0;
 export const METEOR_DAMAGE = 26;
@@ -455,7 +522,7 @@ export const STRATEGY_META = Object.freeze([
     nameEn: 'Ice Arrow',
     cost: 25,
     duration: 8,
-    desc: '弓手发射冰箭，命中冻结目标并附加减速',
+    desc: '弓手发射冰箭，命中冻结 3 秒；解冻后移速降低 50%，持续 3 秒',
   }),
   Object.freeze({
     id: Strategy.PoisonArrow,
@@ -491,4 +558,9 @@ export function gameToWorldY(y) {
 
 export function laneToWorldZ(laneOffset) {
   return laneOffset * 0.45;
+}
+
+export function getUnitBlastLift(unit) {
+  const remaining = Math.min(1, unit.blastLiftTimer / (unit.blastLiftDuration || 0.42));
+  return remaining > 0 ? 4 * remaining * (1 - remaining) * unit.blastLiftHeight : 0;
 }

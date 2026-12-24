@@ -7,22 +7,32 @@ import {
   AIRDROP_DESCENT,
   FOREST_SIGN_FLIGHT_TIME,
   DIFFICULTY_OPTIONS,
+  DOCTRINE_META,
+  POSTURE_META,
+  TERRAIN_PROFILES,
   RunState,
   FIELD_COLUMNS as VOXEL_COLS,
+  FIELD_ROWS as VOXEL_ROWS,
   ROAD_STRETCH,
   CASTLE_HEIGHT,
   FEVER_TIME,
   Role,
   ArrowKind,
+  MagicElement,
+  ELEMENTAL_TERRAIN_CENTERS,
+  ELEMENTAL_TERRAIN_RADIUS,
   WeatherKind,
   gameToWorldX,
   gameToWorldY,
   laneToWorldZ,
+  getUnitBlastLift,
 } from './constants.js';
 import {
   createCastle,
   voxelProp,
   updateCastle,
+  applyCommanderPalette,
+  applyCastleCommanderStyle,
   createUnit,
   disposeUnit,
   updateUnit,
@@ -35,15 +45,168 @@ import {
   createProjectileBatches,
   updateProjectileBatches,
 } from './models3d.js';
+import { COMMANDERS } from './commanders.js';
+import {
+  buildCommanderStanding3D,
+  animateCommanderRig,
+  disposeCommanderObject3D,
+} from './commander-avatars3d.js';
+import {
+  updateCommanderCastleDecor,
+  disposeCommanderCastleDecor,
+} from './commander-castles3d.js';
 import { VfxSystem3D } from './vfx3d.js';
 
-const VOXEL_ROWS = 19;
+const COMMANDER_BY_ID = new Map(COMMANDERS.map((c) => [c.id, c]));
+
+const ROOFTOP_SPECTATOR_GESTURES = {
+  barton: (rig, lift, beat) => { // Tap the hammer against his raised shield.
+    rig.leftArm.rotation.x -= 0.7 * lift;
+    rig.rightArm.rotation.z += 0.95 * lift;
+    rig.rightArm.rotation.x -= (0.7 + 0.35 * Math.sin(beat * 5)) * lift;
+  },
+  clara: (rig, lift) => {
+    rig.rightArm.rotation.x -= 1.5 * lift;
+    rig.leftArm.rotation.z -= 0.75 * lift;
+    rig.headGroup.rotation.x += 0.23 * lift;
+  },
+  hawke: (rig, lift, beat) => { // Inspect the fortifications, then take a few practice swings.
+    rig.headGroup.rotation.y += 0.48 * Math.sin(beat);
+    rig.headGroup.rotation.x += 0.36 * lift;
+    rig.rightArm.rotation.x -= (0.5 + 0.32 * Math.cos(beat * 7)) * lift;
+  },
+  grom: (rig, lift) => {
+    rig.headGroup.rotation.x += 0.68 * (1 - lift);
+    rig.root.rotation.x += 0.17 * (1 - lift);
+    rig.rightArm.rotation.z -= 0.46 * lift;
+  },
+  robin: (rig, lift) => {
+    rig.leftArm.rotation.x -= 1.42 * lift;
+    rig.rightArm.rotation.x -= 1.02 * lift;
+    rig.rightArm.rotation.z += 0.66 * lift;
+  },
+  ignis: (rig, lift, beat) => {
+    rig.rightArm.rotation.x -= (1.2 + 0.35 * Math.sin(beat * 7)) * lift;
+    rig.floatingFx.position.y += 0.95 * lift;
+    rig.floatingFx.rotation.y += 2.5 * lift;
+  },
+  elsa: (rig, lift, beat) => {
+    rig.rightArm.rotation.z += 0.45 * lift;
+    rig.headGroup.rotation.z = -0.19 * lift;
+    rig.floatingFx.position.y += 0.38 * (1 + Math.sin(beat * 2));
+    rig.floatingFx.rotation.z = -0.41 * lift;
+  },
+  vick: (rig, lift, beat) => { // Hold up his flask and shake it.
+    rig.rightArm.rotation.x -= 1.48 * lift;
+    rig.rightArm.rotation.z -= 0.28 * Math.sin(beat * 10) * lift;
+    rig.headGroup.rotation.y += 0.45 * lift;
+  },
+  lance: (rig, lift) => {
+    rig.rightArm.rotation.x -= 1.42 * lift;
+    rig.root.rotation.x -= 0.15 * lift;
+  },
+  kahn: (rig, lift, beat) => {
+    rig.rightArm.rotation.z -= (0.65 + 0.5 * Math.sin(beat * 5)) * lift;
+    rig.rightArm.rotation.x -= 1.1 * lift;
+  },
+  leah: (rig, lift) => {
+    rig.leftArm.rotation.set(-1.55 * lift, 0, -0.78 * lift);
+    rig.rightArm.rotation.set(-1.55 * lift, 0, 0.78 * lift);
+    rig.bodyRoot.position.y += 0.3 * lift;
+  },
+  temur: (rig, lift, beat) => {
+    rig.root.rotation.y += 0.5 * Math.sin(beat);
+    rig.rightArm.rotation.x -= 1.25 * lift;
+    rig.cape.rotation.x += 0.42 * lift;
+  },
+  tesla: (rig, lift, beat) => {
+    rig.rightArm.rotation.x -= 1.89 * lift;
+    rig.rightArm.rotation.z -= 0.16 * Math.sin(beat * 12) * lift;
+    rig.floatingFx.position.y += 1.05 * lift;
+  },
+  draco: (rig, lift) => {
+    rig.bodyRoot.position.y += 0.53 * lift;
+    rig.leftWing.rotation.y -= 0.55 * lift;
+    rig.rightWing.rotation.y += 0.55 * lift;
+    rig.headGroup.rotation.x += 0.2 * lift;
+  },
+  freya: (rig, lift, beat) => {
+    rig.leftWing.rotation.y -= 0.35 * lift;
+    rig.rightWing.rotation.y += 0.35 * lift;
+    rig.leftArm.rotation.z -= (0.85 + 0.42 * Math.sin(beat * 7)) * lift;
+    rig.leftArm.rotation.x -= 1.05 * lift;
+  },
+  merlin: (rig, lift, beat) => {
+    rig.headGroup.rotation.x -= 0.42 * lift;
+    rig.floatingFx.position.y += 1.1 * lift;
+    rig.floatingFx.rotation.x = 0.65 * Math.sin(beat);
+  },
+  ug: (rig, lift, beat) => {
+    rig.rightArm.rotation.x -= (1.3 + 0.5 * Math.cos(beat * 5)) * lift;
+    rig.bodyRoot.position.y += 0.28 * lift * Math.abs(Math.sin(beat * 5));
+  },
+  jack: (rig, lift, beat) => {
+    rig.rightArm.rotation.x -= 1.5 * lift;
+    rig.floatingFx.position.y += 1.22 * lift;
+    rig.floatingFx.rotation.x = beat * 3;
+  },
+  zero: (rig, lift, beat) => {
+    rig.leftArm.rotation.x -= 1.28 * lift;
+    rig.rightArm.rotation.x -= 1.28 * lift;
+    rig.headGroup.rotation.y += 0.66 * Math.sin(beat);
+    rig.floatingFx.rotation.y = -2 * beat;
+  },
+  ares: (rig, lift, beat) => {
+    rig.leftArm.rotation.x -= 2 * lift;
+    rig.rightArm.rotation.x -= 2 * lift;
+    rig.leftArm.rotation.z -= 0.46 * lift;
+    rig.rightArm.rotation.z += 0.46 * lift;
+    rig.bodyRoot.position.y += 0.35 * lift * Math.abs(Math.sin(beat * 4));
+  },
+  brokk: (rig, lift, beat) => {
+    rig.leftArm.rotation.x -= (1.14 + 0.25 * Math.sin(beat * 6)) * lift;
+    rig.rightArm.rotation.z -= 0.48 * lift;
+    rig.root.rotation.x += 0.12 * lift;
+  },
+  huoqu: (rig, lift, beat) => {
+    rig.rightArm.rotation.x -= 1.72 * lift;
+    rig.rightArm.rotation.z -= 0.6 * Math.sin(beat) * lift;
+    rig.root.rotation.y += 0.25 * lift;
+  },
+  liguang: (rig, lift) => {
+    rig.leftArm.rotation.x -= 0.86 * lift;
+    rig.rightArm.rotation.x -= 0.69 * lift;
+    rig.headGroup.rotation.x += 0.44 * lift;
+    rig.root.rotation.x += 0.27 * lift;
+  },
+  gabriel: (rig, lift) => {
+    rig.leftArm.rotation.x -= 1.06 * lift;
+    rig.rightArm.rotation.x -= 1.76 * lift;
+    rig.floatingFx.position.y += 0.72 * lift;
+    rig.floatingFx.rotation.z = 0.72 * lift;
+  },
+};
+
 const TERRAIN_HALF_Z = VOXEL_ROWS * 0.5; // 9.5
 const TERRAIN_BASE_Y = 3.5;
 const VOXEL_STEP_Y = 0.5; // Crisp half-slab Minecraft vertical stepping
+const TERRAIN_RISE_START = 0.22;
+const CASTLE_RISE_START = 1.52;
+const COMMANDER_WALK_START = 2.9;
+export const BATTLEFIELD_INTRO_DURATION = 4.15;
 const UNIT_POOL_LIMIT = 12; // Per side and appearance
 const CROWD_THROW_POSE_TIME = 0.42;
-const SCREEN_WEATHER = ['晴朗', '阵雨', '雷暴', '陨石雨', '大雪', '大雾', '龙卷风'];
+const SCREEN_WEATHER = {
+  [WeatherKind.Clear]: '晴朗',
+  [WeatherKind.Rain]: '阵雨',
+  [WeatherKind.Storm]: '雷暴',
+  [WeatherKind.MeteorShower]: '陨石雨',
+  [WeatherKind.Snow]: '大雪',
+  [WeatherKind.Tornado]: '龙卷风',
+};
+const SCOREBOARD_WIDTH = 32;
+const SCOREBOARD_HEIGHT = 16;
+const SCOREBOARD_FONT = '"LocalNotoSansSC", "LocalNotoSansSCHud", sans-serif';
 const FOREST_SIGN = { x: 0, yOffset: 8.1, z: -43.03, rotY: Math.PI };
 const FOREST_CAMERA_X = 14.6;
 const MOAT_HALF_WIDTH = 55;
@@ -65,7 +228,7 @@ const CAMERA_PRESETS = {
   right: { pos: new THREE.Vector3(58, 22, 26), target: new THREE.Vector3(-14, 14.8, 0) },
   cinematic: { pos: new THREE.Vector3(0, 17.5, 46), target: new THREE.Vector3(0, 16.5, 0) },
   smart: { pos: new THREE.Vector3(0, 35, 86), target: new THREE.Vector3(0, 18, 0) },
-  scoreboard: { pos: new THREE.Vector3(0, 32, 16), target: new THREE.Vector3(0, 26, -31) },
+  scoreboard: { pos: new THREE.Vector3(0, 38.5, 16), target: new THREE.Vector3(0, 33.5, -31) },
 };
 
 const SMART_SHOT_HOLD = 6;
@@ -693,6 +856,11 @@ export class BattleScene3D {
     this.castles[1].group.position.set(gameToWorldX(378), gameToWorldY(254), 0);
     this.scene.add(this.castles[0].group, this.castles[1].group);
 
+    // Standing 3D voxel commanders mounted on each castle's command balcony
+    this.castleCommanderIds = [null, null];
+    this.castleCommanders = [null, null];
+    this.commanderSkillPulse = [0, 0];
+
     this.catapults = [createCatapult(0), createCatapult(1)];
     this.scene.add(this.catapults[0].group, this.catapults[1].group);
 
@@ -790,6 +958,8 @@ export class BattleScene3D {
       oakPlanks: matte(this.mcTex.oakPlanks),
       sand: matte(this.mcTex.sand),
       snow: matte(this.mcTex.snow),
+      snowmanCoal: matte(null, { color: 0x262d3b }),
+      snowmanCarrot: matte(null, { color: 0xf79732 }),
       valleyGrass: matte(this.mcTex.valleyGrass),
       water: new THREE.MeshStandardMaterial({
         map: this.mcTex.water,
@@ -1029,24 +1199,31 @@ export class BattleScene3D {
     this.terrainIvyInst = makeInst(this.mcMats.oakLeaves, VOXEL_COLS * 4);
     this.terrainSandInst = makeInst(this.mcMats.sand, maxTop);
     this.terrainSnowInst = makeInst(this.mcMats.snow, maxTop);
+    this.elementalSurface = {
+      [MagicElement.Ice]: this.terrainSnowInst,
+      [MagicElement.Poison]: makeInst(new THREE.MeshLambertMaterial({ color: 0x658431 }), maxTop),
+      [MagicElement.Thunder]: makeInst(new THREE.MeshLambertMaterial({ color: 0x7866ab }), maxTop),
+      [MagicElement.Wind]: makeInst(new THREE.MeshLambertMaterial({ color: 0x599b88 }), maxTop),
+    };
   }
 
   _quantizeColumnY(rawWorldY) {
     return Math.round(rawWorldY / VOXEL_STEP_Y) * VOXEL_STEP_Y;
   }
 
-  _updateTerrain(terrainY, terrainBaseline = null, newRound = false, profile = 'rolling') {
+  _updateTerrain(terrainY, terrainBaseline = null, newRound = false, profile = 'rolling', elementalTerrain = [], rise = 1) {
     if (!terrainY || terrainY.length === 0) return false;
 
     let rebuildAll = !this._terrainInitialized || newRound;
     const changedColumns = [];
+    const flatY = rise < 1 ? this._quantizeColumnY(gameToWorldY(Math.max(...terrainY))) - VOXEL_STEP_Y : 0;
     // 1. Sample & quantize each 1-block X column to crisp voxel half-slab steps
     let minWy = Infinity;
     for (let ix = 0; ix < VOXEL_COLS; ix++) {
       // Sample the centre of each world column on the simulation grid.
       const gameX = Math.min(GAME_WIDTH - 1, Math.floor((ix + 0.5) * (GAME_WIDTH / VOXEL_COLS)));
       const rawWy = gameToWorldY(terrainY[gameX]);
-      const qy = this._quantizeColumnY(rawWy);
+      const qy = this._quantizeColumnY(THREE.MathUtils.lerp(flatY, rawWy, rise));
       this._nextColumnTopY[ix] = qy;
       if (qy !== this._columnTopY[ix]) changedColumns.push(ix);
       if (qy < minWy) minWy = qy;
@@ -1131,8 +1308,12 @@ export class BattleScene3D {
       const column = this._terrainColumns[ix];
       const wx = ix + 0.5 - VOXEL_COLS / 2;
       const topY = this._columnTopY[ix];
-      const craterDepth = (this._baselineTopY[ix] ?? topY) - topY;
+      const craterDepth = rise === 1 ? (this._baselineTopY[ix] ?? topY) - topY : 0;
       const isCastlePad = ix < 11 || ix >= VOXEL_COLS - 11;
+      const gameX = (ix + 0.5) * GAME_WIDTH / VOXEL_COLS;
+      const terrainSide = gameX < GAME_WIDTH / 2 ? 0 : 1;
+      const elementalSurface = Math.abs(gameX - ELEMENTAL_TERRAIN_CENTERS[terrainSide]) <= ELEMENTAL_TERRAIN_RADIUS
+        ? this.elementalSurface[elementalTerrain[terrainSide]] : null;
 
       for (let iz = 0; iz < VOXEL_ROWS; iz++) {
         const wz = -TERRAIN_HALF_Z + 0.5 + iz; // -9..+9
@@ -1142,7 +1323,9 @@ export class BattleScene3D {
         // Top block center is at topY - 0.5 so its top face sits at exact topY!
         const cy = topY - 0.5;
 
-        if (isCastlePad && absZ <= 4.5) {
+        if (elementalSurface && hash % 7 !== 0) {
+          pushBlock(column, elementalSurface, wx, cy, wz);
+        } else if (isCastlePad && absZ <= 4.5) {
           // Stone-brick & cobblestone foundation courtyard under Left & Right castles
           if ((hash % 3) === 0) {
             pushBlock(column, this.terrainCobbleInst, wx, cy, wz);
@@ -1664,6 +1847,12 @@ export class BattleScene3D {
     addWatchtower(62, -11, 5.4, 11.4, 1);
 
     // 6. Signature Tall Central Citadel Keep with Blue-Slate Stepped Gable Hall Roof
+    this.backdropTerraceY = terraceY;
+    this.backdropCommandersGroup = new THREE.Group();
+    this.backdropCommandersGroup.name = 'backdropCommandersCastles';
+    this.backdropCastles = [];
+    this._backdropCastleKey = '';
+    this.sceneryGroup.add(this.backdropCommandersGroup);
     const keep = new THREE.Group();
     keep.position.set(0, terraceY, -37.5);
     const keepBase = makeBox(15, 13.5, 10.5, this.mcMats.stoneBricks, { cast: true });
@@ -2115,7 +2304,6 @@ export class BattleScene3D {
       pushBox(arr, bx + offsetX, fgBaseY + 1.75 * bs, bz + offsetZ, 1.8 * bs, 1.1 * bs, 1.8 * bs);
     }
 
-    this.foregroundForest = [];
     const buildFgInst = (data, mat) => {
       const count = data.length / 6;
       if (count <= 0) return;
@@ -2124,16 +2312,9 @@ export class BattleScene3D {
       im.receiveShadow = true;
       im.frustumCulled = false;
       const dummy = this._dummyObj;
-      // Every trunk and its foliage use the same position hash so quality changes
-      // thin whole trees evenly, keeping the view clear even on mobile devices.
-      const sorted = Array.from({ length: count }, (_, i) => {
-        const x = Math.round(data[i * 6] * 100);
-        const z = Math.round(data[i * 6 + 2] * 100);
-        const rank = ((Math.imul(x, 73856093) ^ Math.imul(z, 19349663)) >>> 0) / 0x100000000;
-        return { i, rank };
-      }).sort((a, b) => a.rank - b.rank);
+      // Forest silhouettes stay fixed when auto quality changes during play.
       for (let i = 0; i < count; i++) {
-        const o = sorted[i].i * 6;
+        const o = i * 6;
         dummy.position.set(data[o], data[o + 1], data[o + 2]);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(data[o + 3], data[o + 4], data[o + 5]);
@@ -2142,10 +2323,6 @@ export class BattleScene3D {
       }
       im.instanceMatrix.needsUpdate = true;
       this.sceneryGroup.add(im);
-      this.foregroundForest.push({ mesh: im, high: count,
-        medium: sorted.filter((item) => item.rank < 0.5).length,
-        low: sorted.filter((item) => item.rank < 0.15).length,
-      });
     };
 
     buildFgInst(oakTrunks, this.mcMats.oakLog);
@@ -2607,17 +2784,6 @@ export class BattleScene3D {
       this._cloudColorTarget.setHex(0xf1f5f9);
       this._sunColorTarget.setHex(0xe0f2fe);
       this._fogDensityTarget = 0.0115;
-    } else if (weather === WeatherKind.Fog) {
-      this._skyTopTarget.setHex(0x94a3b8);
-      this._skyHorizonTarget.setHex(0xdbe3ec);
-      this._fogTarget.setHex(0xcbd5e1);
-      targetSunIntensity = 0.72;
-      targetHemiIntensity = 0.82;
-      showSun = false;
-      moonTargetOpacity = 0.0;
-      this._cloudColorTarget.setHex(0xe2e8f0);
-      this._sunColorTarget.setHex(0xf1f5f9);
-      this._fogDensityTarget = 0.024;
     } else if (weather === WeatherKind.Tornado) {
       this._skyTopTarget.setHex(0x26383a);
       this._skyHorizonTarget.setHex(0x58716c);
@@ -2792,16 +2958,19 @@ export class BattleScene3D {
     const teams = [
       { list: sim.leftTeam || [], side: 0 },
       { list: sim.rightTeam || [], side: 1 },
+      { list: sim.fieldSpectators || [], side: null },
     ];
     const leftCastleTopY = this.castles[0].group.position.y + CASTLE_HEIGHT * 0.2 * 0.68;
     const rightCastleTopY = this.castles[1].group.position.y + CASTLE_HEIGHT * 0.2 * 0.68;
 
-    for (const { list, side } of teams) {
+    for (const { list, side: teamSide } of teams) {
       for (let i = 0; i < list.length; i++) {
         const su = list[i];
         if (!su) continue;
+        const side = teamSide ?? (su.leftSide ? 0 : 1);
         const toss = su.tornado.standThrow;
-        const throwY = toss.active ? gameToWorldY(toss.y) + this._standGroundOffset() * toss.standBlend : null;
+        const onStands = su.spectating && toss.standBlend === 1;
+        const throwY = toss.active || onStands ? gameToWorldY(toss.y) + this._standGroundOffset() * toss.standBlend : null;
 
         if (su.alive === true) {
           this.deadUnits.delete(su);
@@ -2850,22 +3019,24 @@ export class BattleScene3D {
 
         const wx = gameToWorldX(su.x);
         const wz = laneToWorldZ(su.laneOffset + su.tornado.drift);
+        const outside = Math.abs(wx) >= VOXEL_COLS / 2 || Math.abs(wz) >= TERRAIN_HALF_Z;
+        const outsideFloor = outside ? this.sceneryGroup.position.y +
+          (wz <= -10 && wz >= -37 && Math.abs(wx) <= 63 ? 2 : 0) : null;
         let wy;
         let groundY;
         let slopeAngle = 0;
 
-        if (su.role === Role.DragonRider) {
+        if (su.spectating) {
+          groundY = throwY ?? outsideFloor ?? this.getTerrainWorldY(sim, wx, wz);
+          wy = groundY;
+        } else if (su.role === Role.DragonRider) {
           wy = gameToWorldY(su.flightY ?? su.groundY ?? 120);
           groundY = this.getTerrainWorldY(sim, wx, wz);
         } else if ((su.garrisonSlot ?? -1) >= 0) {
           wy = groundY = side === 0 ? leftCastleTopY : rightCastleTopY;
         } else {
           groundY = this.getTerrainWorldY(sim, wx, wz);
-          const liftDur = Math.max(0.1, su.blastLiftDuration || 0.42);
-          const liftWorld = (su.blastLiftTimer ?? 0) > 0
-            ? Math.sin(Math.PI * Math.min(1, su.blastLiftTimer / liftDur)) * (su.blastLiftHeight ?? 0) * 0.2
-            : 0;
-          wy = groundY + liftWorld;
+          wy = groundY + getUnitBlastLift(su) * 0.2;
           const yL = this.getTerrainWorldY(sim, wx - 1.0, wz);
           const yR = this.getTerrainWorldY(sim, wx + 1.0, wz);
           slopeAngle = Math.atan2(yR - yL, 2.0) * 0.45;
@@ -2878,7 +3049,13 @@ export class BattleScene3D {
         if (su.role === Role.Mage && sim.getUnitMagicElement) {
           su.activeMagicElement = sim.getUnitMagicElement(su);
         }
-        updateUnit(obj, su, { x: wx, y: throwY ?? wy + su.tornado.lift * 0.2, z: wz, groundY: throwY ?? groundY }, this.time, dt, this.camera, slopeAngle);
+        let renderedY = su.spectating ? wy : throwY ?? wy + su.tornado.lift * 0.2;
+        if (!su.spectating && outsideFloor !== null && throwY === null) {
+          const height = Math.max(0, renderedY - groundY);
+          renderedY += (outsideFloor - groundY) * (1 - Math.min(1, height / 8));
+          groundY = outsideFloor;
+        }
+        updateUnit(obj, su, { x: wx, y: renderedY, z: wz, groundY: throwY ?? groundY }, this.time, dt, this.camera, slopeAngle);
       }
     }
 
@@ -2891,11 +3068,11 @@ export class BattleScene3D {
     }
   }
 
-  _syncCovers(sim) {
-    const covers = sim.covers || [];
+  _syncCovers(sim, visible = true) {
+    const covers = visible ? sim.covers || [] : [];
     while (this.coverPool.length < covers.length) {
       const idx = this.coverPool.length;
-      const c = createCover(covers[idx]?.isEarthWall ? 1 : idx % 2);
+      const c = createCover(covers[idx]?.isEarthWall ? 2 : idx % 2);
       this.scene.add(c.group);
       this.coverPool.push(c);
     }
@@ -2938,7 +3115,8 @@ export class BattleScene3D {
 
   setCameraPreset(presetName) {
     const preset = CAMERA_PRESETS[presetName] || CAMERA_PRESETS.overview;
-    this._orbitalTransition = this.presetName === 'smart' || presetName === 'smart';
+    const roofView = this.presetName === 'scoreboard' || presetName === 'scoreboard';
+    this._orbitalTransition = !roofView && (this.presetName === 'smart' || presetName === 'smart');
     this.presetName = presetName in CAMERA_PRESETS ? presetName : 'overview';
     this.targetCamPos.copy(preset.pos);
     this.targetLookAt.copy(preset.target);
@@ -3051,7 +3229,66 @@ export class BattleScene3D {
     return this.sceneryGroup.position.y + 2 - FOREST_STANDS.nominalGroundY;
   }
 
+  _maybeSpawnSnowman(x, laneOffset) {
+    const sim = this._lastSim;
+    if (!sim) return;
+    const side = x < GAME_WIDTH / 2 ? 0 : 1;
+    const center = ELEMENTAL_TERRAIN_CENTERS[side];
+    if (sim.elementalTerrain?.[side] !== MagicElement.Ice ||
+        Math.abs(x - center) > ELEMENTAL_TERRAIN_RADIUS || Math.abs(laneToWorldZ(laneOffset)) >= TERRAIN_HALF_Z) return;
+
+    const snowmen = this.snowmen ??= [null, null];
+    const previous = snowmen[side];
+    if ((previous?.generation === sim.roundGeneration && previous?.until > this.time) || Math.random() >= 0.18) return;
+
+    const group = previous?.group ?? new THREE.Group();
+    if (!previous) {
+      const { snow, snowmanCoal, snowmanCarrot, darkOakLog } = this.mcMats;
+      const block = (material, w, h, d, x, y, z) => {
+        const mesh = new THREE.Mesh(this._voxelBoxGeo, material);
+        mesh.scale.set(w, h, d);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = mesh.receiveShadow = true;
+        group.add(mesh);
+        return mesh;
+      };
+      block(snow, 1.35, 0.90, 1.20, 0, 0.45, 0);
+      block(snow, 1.10, 0.86, 0.98, 0, 1.29, 0);
+      block(snow, 0.90, 0.84, 0.83, 0, 2.12, 0);
+      block(snowmanCarrot, 0.18, 0.18, 0.46, 0, 2.10, 0.56);
+      for (const sign of [-1, 1]) {
+        block(snowmanCoal, 0.14, 0.15, 0.07, sign * 0.23, 2.30, 0.42);
+        block(darkOakLog, 0.72, 0.13, 0.14, sign * 0.78, 1.61, 0).rotation.z = sign * 0.52;
+      }
+      block(snowmanCoal, 0.14, 0.14, 0.08, 0, 1.36, 0.49);
+      block(snowmanCoal, 0.14, 0.14, 0.08, 0, 0.96, 0.49);
+      this.scene.add(group);
+    }
+    const margin = ELEMENTAL_TERRAIN_RADIUS - 6;
+    group.position.x = gameToWorldX(THREE.MathUtils.clamp(x, center - margin, center + margin));
+    group.position.z = 5.5;
+    group.rotation.y = side === 0 ? 0.23 : -0.23;
+    snowmen[side] = { group, generation: sim.roundGeneration, until: this.time + 9 };
+  }
+
+  _updateSnowmen(sim, visible) {
+    for (const snowman of this.snowmen ?? []) {
+      if (!snowman) continue;
+      const { group, generation, until } = snowman;
+      const remaining = until - this.time;
+      group.visible = visible && generation === sim.roundGeneration && remaining > 0;
+      if (!group.visible) continue;
+      group.position.y = this.getTerrainWorldY(sim, group.position.x, group.position.z);
+      const pop = THREE.MathUtils.smoothstep(9 - remaining, 0, 0.28);
+      const melt = THREE.MathUtils.smoothstep(remaining, 0, 0.55);
+      group.scale.set(0.8 + pop * 0.2, Math.max(0.01, pop * melt), 0.8 + pop * 0.2);
+    }
+  }
+
   handleEvent(type, payload = {}) {
+    if (type === 'magic_cast' && payload.element === MagicElement.Ice) {
+      this._maybeSpawnSnowman(payload.x, payload.laneOffset ?? 0);
+    }
     if (type === 'stand_land') {
       this.standImpact = { x: gameToWorldX(payload.x), time: this.time };
       payload = { ...payload, y: payload.y - this._standGroundOffset() / 0.2 };
@@ -3059,8 +3296,15 @@ export class BattleScene3D {
     let fans = null;
     if (type === 'unit_die' || type === 'castle_hit') fans = 1 - payload.side;
     if (type === 'charge_shout') fans = payload.side;
+    if (type === 'commander_skill' && (payload.side === 0 || payload.side === 1)) {
+      this.commanderSkillPulse[payload.side] = 1.65;
+      fans = payload.side;
+    }
     if (type === 'round_win') fans = 0;
     if (type === 'game_over') fans = 1;
+    if ((type === 'commander_skill' && payload.cast) || type === 'round_win' || type === 'game_over') {
+      this.scoreboard.spectators.reactionAt = this.time;
+    }
     if ((fans === 0 || fans === 1) && (this.time - this.cheerStart[fans] > 1.65 || payload.destroyed)) {
       this.cheerStart[fans] = this.time;
     }
@@ -3077,10 +3321,20 @@ export class BattleScene3D {
     }
   }
 
-  sync(sim, dt = 0.016) {
+  sync(sim, dt = 0.016, matchup = null, introElapsed = null) {
     const safeDt = Math.min(0.1, Math.max(0.001, dt));
     this.time += safeDt;
     this._lastSim = sim;
+    const inIntro = introElapsed !== null;
+    const introStarting = inIntro && (!this._inBattlefieldIntro || introElapsed < this._lastIntroElapsed);
+    const introEnded = !inIntro && this._inBattlefieldIntro;
+    this._inBattlefieldIntro = inIntro;
+    this._lastIntroElapsed = introElapsed;
+    const terrainRise = inIntro ? THREE.MathUtils.smoothstep(introElapsed, TERRAIN_RISE_START, CASTLE_RISE_START) : 1;
+    const castleRise = inIntro ? THREE.MathUtils.smoothstep(introElapsed, CASTLE_RISE_START, COMMANDER_WALK_START) : 1;
+    const commanderWalk = inIntro ? THREE.MathUtils.clamp(
+      (introElapsed - COMMANDER_WALK_START) / (BATTLEFIELD_INTRO_DURATION - COMMANDER_WALK_START), 0, 1,
+    ) : 1;
 
     // 1. Deformable voxel terrain sync
     const tv = sim.terrainVersion ?? 0;
@@ -3098,11 +3352,13 @@ export class BattleScene3D {
       this._smartScanAt = 0;
       this._smartNextFocusAt = this.time + SMART_SHOT_REST;
       const overview = CAMERA_PRESETS.overview;
-      this.camera.position.copy(overview.pos);
-      this.controls.target.copy(overview.target);
+      const preset = !inIntro && this.presetName === 'scoreboard' ? CAMERA_PRESETS.scoreboard : overview;
+      this.targetCamPos.copy(preset.pos);
+      this.targetLookAt.copy(preset.target);
+      if (preset === CAMERA_PRESETS.scoreboard) this._fitScoreboardCamera();
+      this.camera.position.copy(this.targetCamPos);
+      this.controls.target.copy(this.targetLookAt);
       this.controls.update();
-      this.targetCamPos.copy(overview.pos);
-      this.targetLookAt.copy(overview.target);
       this._smartOrbitPosition.set(
         Math.atan2(overview.pos.x, overview.pos.z),
         overview.pos.y,
@@ -3111,11 +3367,27 @@ export class BattleScene3D {
       this._smartOrbitVelocity.set(0, 0, 0);
       this._smartLookVelocity.set(0, 0, 0);
     }
+    if (introStarting) {
+      this.camera.position.copy(CAMERA_PRESETS.overview.pos);
+      this.controls.target.copy(CAMERA_PRESETS.overview.target);
+      this.controls.update();
+    } else if (introEnded) {
+      this.setCameraPreset(this.presetName);
+    }
+    // Keep both castles in the shot on narrow screens, then restore the normal view.
+    if (inIntro || introEnded) {
+      const zoom = inIntro ? Math.min(1, this.camera.aspect / 1.55) : 1;
+      if (this.camera.zoom !== zoom) {
+        this.camera.zoom = zoom;
+        this.camera.updateProjectionMatrix();
+      }
+    }
     this.lastRoundGeneration = sim.roundGeneration;
     this.lastRoundNumber = sim.currentRound;
     this.lastBattleTime = sim.battleTime ?? 0;
-    if (newRound || tv !== this.lastTerrainVersion) {
-      const terrainChanged = this._updateTerrain(sim.terrainY, sim.terrainBaseline, newRound, sim.terrainProfile);
+    if (newRound || tv !== this.lastTerrainVersion || terrainRise !== this._terrainRise) {
+      const terrainChanged = this._updateTerrain(sim.terrainY, sim.terrainBaseline, newRound, sim.terrainProfile, sim.elementalTerrain, terrainRise);
+      this._terrainRise = terrainRise;
       this.lastTerrainVersion = tv;
       // Keep arena-edge torches, fences, boulders & flowers seated flush on voxel terrain
       if (terrainChanged && this.ridgeProps) {
@@ -3139,23 +3411,32 @@ export class BattleScene3D {
         this._nextCrowdUpdate = this.time + (this.quality === 'medium' ? 0.083 : 0);
       }
     }
+    if (this.quality !== 'low' && this.backdropCastles?.length) {
+      for (const entry of this.backdropCastles) {
+        updateCommanderCastleDecor(entry.castle, this.time, safeDt);
+      }
+    }
     if (this.quality !== 'low') this._updateFireworks(sim, safeDt);
-    this._updateAtmosphere(sim, safeDt);
+    this._updateAtmosphere(sim, safeDt, matchup);
     this._updateAirdrop(sim);
     this._updateForestSign(sim);
 
     // 3. Castles (grounded flush on voxel cobblestone foundation)
     const leftGroundY = this.getTerrainWorldY(sim, gameToWorldX(22), 0);
     const rightGroundY = this.getTerrainWorldY(sim, gameToWorldX(378), 0);
-    this.castles[0].group.position.y = leftGroundY;
-    this.castles[1].group.position.y = rightGroundY;
+    const castleDepth = (1 - castleRise) * 26;
+    this.castles[0].group.position.y = leftGroundY - castleDepth;
+    this.castles[1].group.position.y = rightGroundY - castleDepth;
     const wind = typeof sim.getBattleWind === 'function' ? sim.getBattleWind() : (sim.wind ?? 0);
     const castleHp = sim.castleHp || [300, 300];
     for (const [side, castle] of this.castles.entries()) {
       updateCastle(castle, castleHp[side], this.time, wind, safeDt, sim.castleMaxHp?.[side], newRound, {
         posture: sim.posture?.[side], rallying: sim.rallying?.[side], battleTime: sim.battleTime,
       });
+      updateCommanderCastleDecor(castle, this.time, safeDt);
+      castle.group.visible = castleRise > 0;
     }
+    this._syncCastleCommanders(sim, safeDt, commanderWalk);
 
     // 4. Catapults (flush with exact 3D voxel terrain)
     const leftCatY = sim.leftCatapult
@@ -3164,31 +3445,34 @@ export class BattleScene3D {
     const rightCatY = sim.rightCatapult
       ? this.getTerrainWorldY(sim, gameToWorldX(sim.rightCatapult.x), laneToWorldZ(sim.rightCatapult.laneOffset ?? 0))
       : null;
-    updateCatapult(this.catapults[0], sim.leftCatapult, safeDt, leftCatY);
-    updateCatapult(this.catapults[1], sim.rightCatapult, safeDt, rightCatY);
+    updateCatapult(this.catapults[0], inIntro ? null : sim.leftCatapult, safeDt, leftCatY);
+    updateCatapult(this.catapults[1], inIntro ? null : sim.rightCatapult, safeDt, rightCatY);
 
     // 5. Covers, Units, Dragon, Projectiles
-    this._syncCovers(sim);
-    this._syncUnits(sim, safeDt);
-    updateDragonBoss(this.dragonObj, sim.dragon, this.time, this.camera, safeDt, newRound);
+    this._syncCovers(sim, !inIntro);
+    this._updateSnowmen(sim, !inIntro);
+    if (!inIntro) this._syncUnits(sim, safeDt);
+    updateDragonBoss(this.dragonObj, inIntro ? null : sim.dragon, this.time, this.camera, safeDt, newRound);
     this._syncArrows(sim);
 
     // 6. VFX (pass terrain sampler so Mage beams, domes, and thunderbolts sit flush)
-    this.vfx.sync(sim, safeDt, (s, x, z) => this.getTerrainWorldY(s, x, z));
+    this.vfx.sync(sim, safeDt, (s, x, z) => this.getTerrainWorldY(s, x, z),
+      unit => this.unitMap.get(unit)?.group.position.y);
+    this.vfx.group.visible = !inIntro;
 
     // 7. Camera preset animation
     const camDt = safeDt * this.cameraSpeedMultiplier;
-    if (this.presetName === 'smart' && this.presetLerpActive) {
+    if (!inIntro && this.presetName === 'smart' && this.presetLerpActive) {
       if (!sim.paused) this._updateSmartCamera(sim, camDt);
       this._advanceSmartCamera(camDt);
-    } else if (this.presetName === 'cinematic' && this.presetLerpActive) {
+    } else if (!inIntro && this.presetName === 'cinematic' && this.presetLerpActive) {
       this._cinematicTime += camDt;
       const orbitAngle = Math.sin(this._cinematicTime * 0.22) * 0.58;
       this.targetCamPos.set(Math.sin(orbitAngle) * 52, 16.5 + Math.sin(this._cinematicTime * 0.4) * 2.5, Math.cos(orbitAngle) * 46);
       this.targetLookAt.set(Math.sin(orbitAngle * 0.4) * 6, 16.5, 0);
     }
 
-    if (this.presetLerpActive && this.presetName !== 'smart') {
+    if (!inIntro && this.presetLerpActive && this.presetName !== 'smart') {
       if (this._orbitalTransition) {
         this._advanceSmartCamera(camDt);
       } else {
@@ -3664,9 +3948,9 @@ export class BattleScene3D {
   }
 
   _buildScoreboard(keep, makeBox) {
-    // The display sits in the front wall of a stone gallery carried by the keep.
+    // The castle's viewing gallery carries the display in its front wall.
     const gallery = new THREE.Group();
-    gallery.position.set(0, 20.7, 3.3);
+    gallery.position.set(0, 22.6, 3.3);
     keep.add(gallery);
     const { stoneBricks, cobblestone, blueSlate } = this.mcMats;
     const addMasonry = (mat, x, y, z, w, h, d) => {
@@ -3674,46 +3958,143 @@ export class BattleScene3D {
       mesh.position.set(x, y, z);
       gallery.add(mesh);
     };
-    addMasonry(stoneBricks, 0, 0, -0.2, 25.8, 11.1, 5.4);
-    addMasonry(cobblestone, 0, -5.65, 0.1, 26.2, 0.55, 5.9);
-    addMasonry(stoneBricks, 0, -6.1, -0.65, 23.6, 0.5, 4.6);
-    addMasonry(blueSlate, 0, 5.67, 0.05, 26.8, 0.65, 6.1);
-    addMasonry(blueSlate, 0, 6.18, -0.28, 24.7, 0.45, 5.22);
+    const halfWidth = SCOREBOARD_WIDTH / 2;
+    const halfHeight = SCOREBOARD_HEIGHT / 2;
+    addMasonry(stoneBricks, 0, 0, -0.2, SCOREBOARD_WIDTH + 1.8, SCOREBOARD_HEIGHT + 0.6, 5.4);
+    addMasonry(cobblestone, 0, -halfHeight - 0.4, 0.1, SCOREBOARD_WIDTH + 2.2, 0.55, 5.9);
+    addMasonry(stoneBricks, 0, -halfHeight - 0.85, -0.65, SCOREBOARD_WIDTH - 1, 0.5, 4.6);
+    addMasonry(blueSlate, 0, halfHeight + 0.42, 0.05, SCOREBOARD_WIDTH + 2.8, 0.65, 6.1);
+    addMasonry(blueSlate, 0, halfHeight + 0.93, -0.28, SCOREBOARD_WIDTH + 0.7, 0.45, 5.22);
+    addMasonry(cobblestone, 0, halfHeight + 1.97, 0.63, SCOREBOARD_WIDTH + 0.4, 1.63, 1.45);
+    addMasonry(blueSlate, 0, halfHeight + 0.22, 2.76, SCOREBOARD_WIDTH + 1.6, 0.44, 0.86);
+    addMasonry(cobblestone, 0, -halfHeight - 0.22, 2.76, SCOREBOARD_WIDTH + 1.6, 0.44, 0.86);
     for (const side of [-1, 1]) {
-      addMasonry(cobblestone, side * 12.5, 0, 2.5, 0.75, 10.9, 0.8);
-      addMasonry(stoneBricks, side * 9.1, -6.68, -0.9, 4.6, 0.8, 4.1);
-      addMasonry(stoneBricks, side * 7.5, -7.35, -1.03, 4.0, 0.72, 3.8);
+      addMasonry(cobblestone, side * (halfWidth + 0.5), 0, 2.76, 1, SCOREBOARD_HEIGHT + 0.4, 1.1);
+      const pierX = side * 11.7;
+      const pierTop = -halfHeight - 0.9;
+      const pierBase = -gallery.position.y;
+      addMasonry(stoneBricks, pierX, (pierTop + pierBase) / 2, -1.1, 3.5, pierTop - pierBase, 5.6);
+      addMasonry(cobblestone, pierX, pierBase + 0.55, -1.1, 4.7, 1.1, 6.5);
+      addMasonry(stoneBricks, pierX, pierTop - 0.35, -1.1, 4.4, 1.2, 6.1);
+      addMasonry(cobblestone, pierX, pierTop + 0.1, -1.1, 5.6, 0.7, 6.6);
     }
     const canvas = document.createElement('canvas');
-    canvas.width = 1024;
-    canvas.height = 448;
+    canvas.width = 1536;
+    canvas.height = 768;
     const context = canvas.getContext('2d');
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
-    const display = new THREE.Mesh(new THREE.PlaneGeometry(24, 10.5), new THREE.MeshStandardMaterial({
-      map: texture, emissiveMap: texture, emissive: 0xb4c9d4, emissiveIntensity: 0.3,
-      roughness: 0.54, metalness: 0,
-    }));
+    // A little backlight keeps the ink legible without bypassing the scene's lighting and fog.
+    const display = new THREE.Mesh(new THREE.PlaneGeometry(SCOREBOARD_WIDTH, SCOREBOARD_HEIGHT),
+      new THREE.MeshStandardMaterial({
+        map: texture, emissiveMap: texture, emissive: 0xcbd9e6, emissiveIntensity: 0.36,
+        roughness: 0.9,
+      }));
     display.position.z = 2.58;
     display.receiveShadow = true;
     gallery.add(display);
-    this.scoreboard = { display, context, texture, key: '', nextRefresh: 0 };
-    Promise.all([
+    const spectators = this._buildScoreboardSpectators(gallery);
+    this.scoreboard = { display, context, texture, spectators, key: '', nextRefresh: 0 };
+    const screenText = COMMANDERS.map(({ name, title }) => name + title).join('') +
+      TERRAIN_PROFILES.map(([, label]) => label).join('') + '战场实况蓝方红方城堡存活击杀伤害总比分时间累计最高天气地形空投进攻防御撤退';
+    Promise.allSettled([
       document.fonts?.load('700 88px "DSEG7Classic"'),
-      document.fonts?.load('700 34px "LocalNotoSansSC"'),
+      document.fonts?.load('700 36px "LocalNotoSansSC"', screenText),
+      document.fonts?.load('700 36px "LocalNotoSansSCHud"', screenText),
     ]).then(() => {
       if (this.scoreboard) {
         this.scoreboard.key = '';
         this.scoreboard.nextRefresh = 0;
       }
-    }).catch(() => {});
+    });
   }
 
-  _updateScoreboard(sim) {
+  _buildScoreboardSpectators(gallery) {
+    // Keep the character rigs off the render tree. Their articulated boxes share
+    // two instanced draws across the entire roof, even on low graphics quality.
+    const counts = [0, 0];
+    const roster = COMMANDERS.map((commander) => {
+      const { id } = commander;
+      const group = buildCommanderStanding3D(commander, { includeAuraRing: false, castShadow: false });
+      group.scale.setScalar(0.94);
+      const parts = [];
+      group.traverse((mesh) => {
+        if (!mesh.isMesh) return;
+        const { material } = mesh;
+        const { width, height, depth } = mesh.geometry.parameters;
+        const color = new THREE.Color(material.userData.voxelColor ?? material.color);
+        const batch = material.isMeshBasicMaterial || material.emissiveIntensity >= 0.5 ? 1 : 0;
+        counts[batch]++;
+        parts.push({ mesh, dimensions: new THREE.Vector3(width, height, depth), color, batch, index: -1 });
+      });
+      return { id, group, rig: group.userData.commanderRig, parts, gesture: ROOFTOP_SPECTATOR_GESTURES[id] };
+    });
+    const materials = [new THREE.MeshStandardMaterial({ roughness: 0.85 }), new THREE.MeshBasicMaterial()];
+    const batches = counts.map((count, index) => {
+      const batch = new THREE.InstancedMesh(this._voxelBoxGeo, materials[index], count);
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      batch.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, SCOREBOARD_HEIGHT / 2 + 2.75, 1), SCOREBOARD_WIDTH / 2 + 2);
+      batch.count = 0;
+      gallery.add(batch);
+      return batch;
+    });
+    return { roster, seated: [], batches, matrix: new THREE.Matrix4(), lineup: '', nextUpdate: 0, reactionAt: -Infinity };
+  }
+
+  _updateScoreboardSpectators(sim) {
+    const crowd = this.scoreboard.spectators;
+    const lineup = `${sim.roundGeneration}:${sim.commanders.join('/')}`;
+    if (crowd.lineup !== lineup) {
+      crowd.lineup = lineup;
+      crowd.nextUpdate = 0;
+      crowd.seated = crowd.roster.filter(({ id }) => !sim.commanders.includes(id));
+      for (let i = crowd.seated.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [crowd.seated[i], crowd.seated[j]] = [crowd.seated[j], crowd.seated[i]];
+      }
+
+      const frontCount = Math.ceil(crowd.seated.length / 2);
+      const counts = [0, 0];
+      for (const [seat, entry] of crowd.seated.entries()) {
+        const rear = seat >= frontCount;
+        const column = rear ? seat - frontCount : seat;
+        const rowCount = rear ? crowd.seated.length - frontCount : frontCount;
+        const x = (column - (rowCount - 1) / 2) * 2.4 + (rear ? 0.35 : -0.35);
+        entry.group.position.set(x, SCOREBOARD_HEIGHT / 2 + (rear ? 2.785 : 1.155), rear ? 0.68 : 2.02);
+        for (const part of entry.parts) {
+          part.index = counts[part.batch]++;
+          crowd.batches[part.batch].setColorAt(part.index, part.color);
+        }
+      }
+      for (const [index, batch] of crowd.batches.entries()) {
+        batch.count = counts[index];
+        if (batch.instanceColor) batch.instanceColor.needsUpdate = true;
+      }
+    }
+
+    if (this.time < crowd.nextUpdate) return;
+    crowd.nextUpdate = this.time + (this.quality === 'low' ? 0.08 : 0.032);
+    for (const { group, rig, parts, gesture } of crowd.seated) {
+      const beat = this.time * (0.82 + rig.seed * 0.059) + rig.seed * 1.8;
+      const elapsed = this.time - crowd.reactionAt - Math.abs(group.position.x) * 0.033;
+      const reaction = elapsed > 0 && elapsed < 1.45 ? Math.sin(elapsed * Math.PI / 1.45) : 0;
+      const lift = Math.max(Math.max(0, Math.sin(beat)) ** 2, reaction);
+      animateCommanderRig(rig, this.time, reaction * 0.4, -group.position.x * 0.032, 0);
+      gesture(rig, lift, beat);
+      group.updateMatrixWorld(true);
+      for (const { mesh, dimensions, batch, index } of parts) {
+        crowd.batches[batch].setMatrixAt(index, crowd.matrix.copy(mesh.matrixWorld).scale(dimensions));
+      }
+    }
+    for (const batch of crowd.batches) batch.instanceMatrix.needsUpdate = true;
+  }
+
+  _updateScoreboard(sim, matchup) {
     const board = this.scoreboard;
-    if (this.time < board.nextRefresh) return;
-    const boardInterval = this.presetName === 'scoreboard'
+    const view = matchup ? (matchup.drawing ? 'draw' : 'matchup') : `${sim.roundGeneration}:${sim.state}:${sim.commanders.join('/')}`;
+    if (view === board.view && this.time < board.nextRefresh) return;
+    const boardInterval = matchup ? 0.13 : this.presetName === 'scoreboard'
       ? (this.quality === 'low' ? 0.4 : this.quality === 'medium' ? 0.25 : 0.2)
       : (this.quality === 'low' ? 2.5 : this.quality === 'medium' ? 1.5 : 1.0);
     board.nextRefresh = this.time + boardInterval;
@@ -3725,12 +4106,19 @@ export class BattleScene3D {
       this._scoreboardFrustum.setFromProjectionMatrix(this._scoreboardProjScreenMatrix);
       if (!this._scoreboardFrustum.intersectsObject(board.display)) return;
     }
+    board.view = view;
     const { context: ctx, texture } = board;
     const round = sim.currentRound ?? 1;
     const seriesScore = sim.roundWins.join(':');
     const seconds = Math.floor(sim.battleTime ?? 0);
     const clock = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-    const state = sim.paused ? '暂停' : (['对战中', '蓝方获胜', '红方获胜', '平局'][sim.state] ?? '准备中');
+    const names = [sim.getCommanderName(0), sim.getCommanderName(1)];
+    const winner = sim.getRoundWinner();
+    let state = '对战中';
+    if (winner !== null) state = `${names[winner]} 获胜`;
+    else if (sim.state === RunState.Draw) state = '双方战平';
+    else if (this._inBattlefieldIntro) state = '开局准备';
+    else if (sim.paused) state = '暂停';
     const weather = SCREEN_WEATHER[sim.weather] ?? '晴朗';
     const wind = sim.getBattleWind();
     const windLabel = Math.abs(wind) <= 0.08 ? '无风' : `${wind > 0 ? '东' : '西'}风 ${Math.abs(wind).toFixed(1)}`;
@@ -3740,112 +4128,153 @@ export class BattleScene3D {
     const feverTime = sim.feverTime ?? FEVER_TIME;
     const buff = sim.getBuffTag() || '';
     const fever = feverTime > 0 && seconds >= feverTime ? '激战' : '';
+    const terrain = TERRAIN_PROFILES.find(([id]) => id === sim.terrainProfile)?.[1] ?? '平地';
     const drop = sim.airdrop;
     const activeDrop = sim.state === RunState.Fighting && drop?.phase !== 'waiting' ? drop : null;
-    let supply = '';
+    let supply = '等待投放';
     if (activeDrop) {
-      const status = drop.phase === 'falling' ? '降落中' : drop.contested ? '争夺中' : drop.owner < 0
-        ? '待占领' : `${drop.owner === 0 ? '蓝方' : '红方'} ${Math.floor(drop.progress * 100)}%`;
-      supply = `空投 ${status}`;
-    }
+      supply = drop.phase === 'falling' ? '降落中' : drop.contested ? '争夺中' : drop.owner < 0
+        ? '待占领' : `${names[drop.owner]} ${Math.floor(drop.progress * 100)}%`;
+    } else if (sim.state !== RunState.Fighting) supply = '本局已结束';
     const teams = [0, 1].map(side => {
       const stats = sim.roundStats?.[side];
-      const kills = stats?.kills ?? 0;
-      return { score: (stats?.damage ?? 0) + kills * 50, kills,
-        hp: Math.max(0, Math.round(sim.castleHp?.[side] ?? 0)), maxHp: sim.castleMaxHp?.[side] ?? 1 };
+      const commander = COMMANDER_BY_ID.get(sim.getCommander(side));
+      return {
+        name: names[side], title: commander?.title, accent: commander?.accent,
+        troops: sim.getAliveCount(side), kills: stats?.kills ?? 0, damage: Math.round(stats?.damage ?? 0),
+        hp: Math.max(0, Math.round(sim.castleHp?.[side] ?? 0)), maxHp: sim.castleMaxHp?.[side] ?? 1,
+        orders: [DOCTRINE_META[sim.formation[side]]?.nameZh, POSTURE_META[sim.posture[side]]?.nameZh].filter(Boolean).join('  /  '),
+      };
     });
-    const key = JSON.stringify([sim.roundGeneration, round, seriesScore, seconds, state, weather, windLabel,
-      supply, mode, total, best, buff, fever, teams]);
+    const mapTick = this.presetName === 'scoreboard' ? Math.floor(sim.battleTime * 4) : seconds;
+    const key = JSON.stringify(matchup ?? [sim.roundGeneration, round, seriesScore, mapTick, state, weather, windLabel,
+      supply, terrain, mode, total, best, buff, fever, teams]);
     if (board.key === key) return;
     board.key = key;
 
-    const bg = ctx.createLinearGradient(0, 0, 0, 448);
-    bg.addColorStop(0, '#263137');
-    bg.addColorStop(0.28, '#19252b');
-    bg.addColorStop(1, '#152026');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 1024, 448);
-
-    const text = (value, x, y, size, color, mono = false, maxWidth = 310) => {
+    const rect = (color, x, y, width, height) => {
       ctx.fillStyle = color;
-      ctx.font = `700 ${size}px ${mono ? '"DSEG7Classic", "Silkscreen", monospace' : '"LocalNotoSansSC", sans-serif'}`;
+      ctx.fillRect(x, y, width, height);
+    };
+    const text = (value, x, y, size, color, maxWidth, font = SCOREBOARD_FONT) => {
+      ctx.fillStyle = color;
+      ctx.font = `700 ${size}px ${font}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(value, x, y, maxWidth);
     };
-    text(`战场积分  /  ${mode}`, 512, 35, 34, '#e3f4ff', false, 870);
-    ctx.fillStyle = '#5c788b'; ctx.fillRect(45, 63, 934, 2);
+    const label = '#a7bcd0';
+    const white = '#f1f6ff';
+    const gold = '#ffd887';
+    const digits = '"DSEG7Classic", monospace';
+    rect('#091422', 0, 0, ctx.canvas.width, ctx.canvas.height);
+    rect('#293e52', 12, 12, 1512, 744);
+    rect('#0b1828', 16, 16, 1504, 736);
+    rect('#13283a', 40, 36, 1456, 72);
+    rect('#e6b663', 40, 36, 7, 72);
+    text(matchup?.heading || '战场实况', 768, 71, 49, white, 820);
+    text(mode, 1320, 72, 28, label, 330);
+
+    if (matchup) {
+      for (const [side, fighter] of matchup.fighters.entries()) {
+        const x = side === 0 ? 40 : 989;
+        const cx = x + 253.5;
+        const color = fighter.color || label;
+        rect(side === 0 ? '#112e43' : '#39202c', x, 152, 507, 522);
+        rect(color, x, 152, 507, 6);
+        text(fighter.status || (side === 0 ? '蓝方' : '红方'), cx, 250, 44, color, 440);
+        rect('#ffffff27', x + 42, 318, 423, 2);
+        text(fighter.name, cx, 408, 88, white, 440);
+        text(fighter.title, cx, 510, 40, color, 440);
+      }
+      text('VS', 768, 390, 112, matchup.drawing ? label : gold, 290, '"Silkscreen", monospace');
+      text(`总比分  ${seriesScore}`, 768, 521, 40, white, 350);
+      texture.needsUpdate = true;
+      return;
+    }
 
     for (const [side, team] of teams.entries()) {
       const blue = side === 0;
-      const x = blue ? 46 : 658;
-      const cx = x + 160;
-      const color = blue ? '#9dd4e6' : '#f1a797';
-      ctx.fillStyle = blue ? '#234352' : '#493036';
-      ctx.fillRect(x, 75, 320, 242);
-      ctx.fillStyle = color;
-      ctx.fillRect(x, 81, 320, 4);
-      text(blue ? '蓝方 · BLUE' : '红方 · RED', cx, 107, 36, color);
-      text(team.score, cx, 180, 72, '#e2e9dc', true, 288);
-      text(`击杀 ${team.kills}`, cx, 247, 32, color);
-      text(`堡垒 ${team.hp}/${team.maxHp}`, cx, 282, 30, '#e9f1f9');
-      ctx.fillStyle = '#060e19'; ctx.fillRect(x + 25, 302, 270, 8);
-      ctx.fillStyle = color; ctx.fillRect(x + 25, 302, 270 * Math.min(1, team.hp / Math.max(1, team.maxHp)), 8);
+      const x = blue ? 40 : 989;
+      const cx = x + 253.5;
+      const color = blue ? '#82d5ff' : '#ff9d9d';
+      rect(blue ? '#102c41' : '#36202b', x, 126, 507, 358);
+      rect(color, x, 126, 507, 6);
+      text(blue ? '蓝方' : '红方', x + 62, 166, 29, color, 105);
+      text(team.title || '', x + 315, 166, 29, team.accent || color, 340);
+      text(team.name, cx, 226, 61, white, 450);
+      rect('#ffffff27', x + 26, 269, 455, 2);
+      text('城堡', x + 67, 305, 31, label, 94);
+      text(`${team.hp} / ${team.maxHp}`, x + 333, 305, 37, white, 284);
+      rect('#060e19', x + 26, 335, 455, 14);
+      rect(color, x + 26, 335, 455 * Math.min(1, team.hp / Math.max(1, team.maxHp)), 14);
+      const metrics = [['存活', team.troops], ['击杀', team.kills], ['伤害', team.damage]];
+      for (const [i, [name, value]] of metrics.entries()) {
+        const metricX = x + 90 + i * 164;
+        text(name, metricX, 381, 29, label, 145);
+        text(value, metricX, 423, 41, white, 145, digits);
+      }
+      text(team.orders, cx, 462, 27, color, 455);
     }
-    text('总比分', 512, 92, 28, '#d0e2f2', false, 260);
-    text(seriesScore, 512, 154, 72, '#ffdf85', true, 272);
-    text(clock, 512, 220, 36, '#e4edf4', true, 260);
-    text([`第 ${round} 回合`, state, fever].filter(Boolean).join(' · '), 512, 263, 29, '#a8ebd6', false, 276);
-    text(`累计 ${total}  ·  最高 ${best}`, 512, 299, 27, '#d0e2f2', false, 276);
-    text([weather, windLabel, buff, supply].filter(Boolean).join('  ·  '), 512, 345, 33, '#d6e6ef', false, 916);
-    this._drawScoreboardMinimap(ctx, sim, activeDrop);
+    rect('#132135', 563, 126, 410, 358);
+    text(`第 ${round} 回合`, 768, 162, 34, label, 350);
+    text('总比分', 768, 210, 25, label, 350);
+    text(seriesScore, 768, 277, 96, gold, 355, digits);
+    text(clock, 768, 363, 54, white, 356, digits);
+    const status = sim.state === RunState.Fighting && fever ? `${state} · ${fever}` : state;
+    text(status, 768, 423, 33, '#a2edce', 370);
+    text(`累计 ${total}  ·  最高 ${best}`, 768, 462, 23, label, 370);
 
-    // Fine scan lines and a soft reflection across the upper glass.
-    ctx.fillStyle = '#02071124';
-    for (let y = 1; y < 448; y += 4) ctx.fillRect(0, y, 1024, 1);
-    const reflection = ctx.createLinearGradient(0, 0, 155, 342);
-    reflection.addColorStop(0, '#c7edff18');
-    reflection.addColorStop(0.52, '#c7edff05');
-    reflection.addColorStop(1, '#c7edff00');
-    ctx.fillStyle = reflection;
-    ctx.fillRect(0, 0, 1024, 448);
+    const fieldInfo = [
+      ['天气 / 风向', `${weather} · ${windLabel}`],
+      ['战场地形', [terrain, buff].filter(Boolean).join(' · ')],
+      ['空投补给', supply],
+    ];
+    for (const [i, [name, value]] of fieldInfo.entries()) {
+      const x = 40 + i * 490;
+      rect('#142638', x, 500, 476, 84);
+      text(name, x + 238, 522, 24, label, 420);
+      text(value, x + 238, 556, 34, i === 2 && activeDrop ? gold : white, 420);
+    }
+    text('战场分布', 768, 609, 27, label, 360);
+    this._drawScoreboardMinimap(ctx, sim, activeDrop);
     texture.needsUpdate = true;
   }
 
   _drawScoreboardMinimap(ctx, sim, drop) {
-    const left = 46, width = 932, top = 374, height = 54;
+    const left = 40, width = 1456, top = 631, height = 99;
     const mapX = x => left + Math.round(x / GAME_WIDTH * width);
-    ctx.fillStyle = '#203b46'; ctx.fillRect(left, top, width / 2, height);
-    ctx.fillStyle = '#423039'; ctx.fillRect(left + width / 2, top, width / 2, height);
+    ctx.fillStyle = '#123147'; ctx.fillRect(left, top, width / 2, height);
+    ctx.fillStyle = '#392431'; ctx.fillRect(left + width / 2, top, width / 2, height);
     ctx.fillStyle = '#ffffff55'; ctx.fillRect(left + width / 2 - 1, top, 2, height);
     if (drop) {
       ctx.fillStyle = '#ffe18c40';
       ctx.fillRect(mapX(drop.x - AIRDROP_RADIUS), top, width * AIRDROP_RADIUS * 2 / GAME_WIDTH, height);
-      ctx.fillStyle = '#ffe18c'; ctx.fillRect(mapX(drop.x) - 6, top + 16, 12, 12);
+      ctx.fillStyle = '#ffe18c'; ctx.fillRect(mapX(drop.x) - 8, top + 31, 16, 16);
     }
     ctx.beginPath();
     ctx.strokeStyle = '#b7aa8fb0';
     ctx.lineWidth = 2;
     for (let x = 0; x < GAME_WIDTH; x += 4) {
-      const y = top + 40 + ((sim.terrainY[x] ?? 242) - 242) * 0.22;
+      const y = top + 73 + ((sim.terrainY[x] ?? 242) - 242) * 0.46;
       if (x === 0) ctx.moveTo(mapX(x), y);
       else ctx.lineTo(mapX(x), y);
     }
     ctx.stroke();
     for (const [side, team] of [sim.leftTeam, sim.rightTeam].entries()) {
-      ctx.fillStyle = side === 0 ? '#9dd4e6' : '#f1a797';
+      ctx.fillStyle = side === 0 ? '#82d5ff' : '#ff9d9d';
       const castle = mapX(sim.getCastleX(side === 0));
-      ctx.fillRect(castle - 8, top + 19, 16, 20);
+      ctx.fillRect(castle - 11, top + 35, 22, 38);
       for (const unit of team) {
         if (!unit.alive) continue;
-        const size = unit.isTroll || unit.role === Role.DragonRider ? 8 : 5;
-        const y = top + 26 + Math.max(-13, Math.min(13, unit.laneOffset * 1.3));
+        const size = unit.isTroll || unit.role === Role.DragonRider ? 13 : 8;
+        const y = top + 48 + Math.max(-24, Math.min(24, (unit.laneOffset + unit.tornado.drift) * 2.1));
         ctx.fillRect(mapX(unit.x) - size / 2, y, size, size);
       }
     }
     if (sim.dragon?.alive) {
       ctx.fillStyle = '#ecc4f8';
-      ctx.fillRect(mapX(sim.dragon.x) - 5, top + 6, 10, 9);
+      ctx.fillRect(mapX(sim.dragon.x) - 8, top + 11, 16, 13);
     }
   }
 
@@ -4199,9 +4628,10 @@ export class BattleScene3D {
     }
   }
 
-  _updateAtmosphere(sim, dt) {
+  _updateAtmosphere(sim, dt, matchup) {
     const t = this.time;
-    this._updateScoreboard(sim);
+    this._updateScoreboard(sim, matchup);
+    this._updateScoreboardSpectators(sim);
     if (this.whale.visible) {
       const phase = t * 0.054 - 0.28;
       this.whale.position.set(65*Math.sin(phase),33+1.2*Math.sin(t*0.68),-49+8*Math.cos(phase));
@@ -4359,7 +4789,6 @@ export class BattleScene3D {
     }
     if (this.rimLight) this.rimLight.visible = q !== 'low';
 
-    for (const forest of this.foregroundForest) forest.mesh.count = forest[q];
     for (const detail of this.sceneryDetail) detail.visible = q !== 'low';
     for (const detail of (this.highOnlyDetail || [])) detail.visible = q === 'high';
     for (const detail of [this.ambientGlowInst, this.chimneySmokeInst]) {
@@ -4395,7 +4824,9 @@ export class BattleScene3D {
     if (!this.container) return;
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    if (this.presetName === 'scoreboard' && aspect !== this.camera.aspect) this.presetLerpActive = true;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this._applyPixelRatio(width, height);
     this.renderer.setSize(width, height);
@@ -4403,9 +4834,198 @@ export class BattleScene3D {
   }
 
   _fitScoreboardCamera() {
-    const halfView = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect;
-    const distance = THREE.MathUtils.clamp(15 / halfView, 47, this.controls.maxDistance - 1);
-    this.targetCamPos.z = this.targetLookAt.z + distance;
+    const vertical = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const halfWidth = SCOREBOARD_WIDTH / 2 + 4.5;
+    const halfHeight = SCOREBOARD_HEIGHT / 2 + 7;
+    const distance = Math.min(this.controls.maxDistance - 1,
+      Math.max(halfHeight, halfWidth / this.camera.aspect) / vertical);
+    this.scoreboard.display.getWorldPosition(this.targetLookAt);
+    this.targetCamPos.copy(this.targetLookAt);
+    this.targetCamPos.y += 4;
+    this.targetCamPos.z += distance;
+  }
+
+  _rebuildBackdropCommandersCastles(activeId0, activeId1) {
+    if (!this.backdropCommandersGroup) return;
+    const key = `${activeId0 || ''}|${activeId1 || ''}`;
+    if (key === this._backdropCastleKey) return;
+    this._backdropCastleKey = key;
+
+    if (this.backdropCastles?.length) {
+      for (const entry of this.backdropCastles) {
+        disposeCommanderCastleDecor(entry.castle);
+        this.backdropCommandersGroup.remove(entry.castle.group);
+        if (entry.plinth) {
+          this.backdropCommandersGroup.remove(entry.plinth);
+          entry.plinth.geometry?.dispose?.();
+        }
+      }
+      this.backdropCastles = [];
+    }
+
+    const pool = COMMANDERS.filter((c) => c.id !== activeId0 && c.id !== activeId1);
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+
+    const slots = [
+      // Back ridge behind scoreboard wall (10)
+      [-74, 3.0, -56, 0.70, 0.28, 0],
+      [-58, 5.4, -68, 0.74, 0.20, 0],
+      [-44, 2.8, -54, 0.66, 0.14, 0],
+      [-30, 5.8, -70, 0.72, 0.10, 0],
+      [-19, 4.2, -60, 0.66, 0.05, 0],
+      [19, 4.2, -60, 0.66, -0.05, 1],
+      [30, 5.8, -70, 0.72, -0.10, 1],
+      [44, 2.8, -54, 0.66, -0.14, 1],
+      [58, 5.4, -68, 0.74, -0.20, 1],
+      [74, 3.0, -56, 0.70, -0.28, 1],
+      // Far left flank curving around arena (6)
+      [-78, 2.8, -36, 0.68, 0.78, 0],
+      [-82, 3.6, -16, 0.70, 1.25, 0],
+      [-80, 2.4, 4, 0.68, 1.55, 0],
+      [-78, 3.2, 24, 0.66, 1.92, 0],
+      [-68, 2.2, 42, 0.62, 2.28, 0],
+      [-50, 1.8, 54, 0.58, 2.62, 0],
+      // Far right flank curving around arena (6)
+      [78, 2.8, -36, 0.68, -0.78, 1],
+      [82, 3.6, -16, 0.70, -1.25, 1],
+      [80, 2.4, 4, 0.68, -1.55, 1],
+      [78, 3.2, 24, 0.66, -1.92, 1],
+      [68, 2.2, 42, 0.62, -2.28, 1],
+      [50, 1.8, 54, 0.58, -2.62, 1],
+    ];
+    const baseY = this.backdropTerraceY ?? 5;
+    const count = Math.min(slots.length, pool.length);
+
+    for (let i = 0; i < count; i++) {
+      const cmd = pool[i];
+      const [x, yOffset, z, scale, rotY, sideHint] = slots[i];
+      const castle = createCastle(sideHint);
+      applyCastleCommanderStyle(castle, cmd);
+      if (castle.commander?.unit) castle.commander.unit.visible = false;
+      if (castle.cat?.group) castle.cat.group.visible = false;
+      castle.group.position.set(x, baseY + yOffset, z);
+      castle.group.scale.setScalar(scale);
+      castle.group.rotation.y = rotY;
+      castle.group.traverse((o) => {
+        if (o.isMesh) o.castShadow = false;
+      });
+      this.backdropCommandersGroup.add(castle.group);
+
+      const plinthGeo = new THREE.BoxGeometry(10.5 * scale, 16, 12.5 * scale);
+      const plinth = new THREE.Mesh(plinthGeo, this.mcMats.stoneBricks);
+      plinth.position.set(x, baseY + yOffset - 8, z);
+      plinth.rotation.y = rotY;
+      plinth.castShadow = false;
+      plinth.receiveShadow = true;
+      this.backdropCommandersGroup.add(plinth);
+
+      this.backdropCastles.push({ castle, cmd, plinth });
+    }
+  }
+
+  _syncCastleCommanders(sim, dt, walk = 1) {
+    const id0 = sim.commanders?.[0] || sim.commanderState?.[0]?.id || null;
+    const id1 = sim.commanders?.[1] || sim.commanderState?.[1]?.id || null;
+    const ids = [id0, id1];
+
+    if (id0 !== this.castleCommanderIds[0] || id1 !== this.castleCommanderIds[1]) {
+      this._rebuildBackdropCommandersCastles(id0, id1);
+      const cmds = [
+        id0 ? COMMANDER_BY_ID.get(id0) || null : null,
+        id1 ? COMMANDER_BY_ID.get(id1) || null : null,
+      ];
+
+      // Update both sides' shared troop & castle palettes (aware of mirror matches)
+      applyCommanderPalette(0, cmds[0], cmds[1]);
+      applyCommanderPalette(1, cmds[1], cmds[0]);
+      applyCastleCommanderStyle(this.castles[0], cmds[0]);
+      applyCastleCommanderStyle(this.castles[1], cmds[1]);
+
+      for (let side = 0; side < 2; side++) {
+        if (ids[side] === this.castleCommanderIds[side]) continue;
+
+        const prev = this.castleCommanders[side];
+        if (prev?.group) {
+          this.castles[side].commandDeck.remove(prev.group);
+          disposeCommanderObject3D(prev.group);
+          this.castleCommanders[side] = null;
+        }
+
+        const cmd = cmds[side];
+        const castle = this.castles[side];
+        if (cmd) {
+          const group = buildCommanderStanding3D(cmd, {
+            includePedestal: false,
+            includeAuraRing: true,
+            castShadow: true,
+          });
+          // Face opposing castle (+X for side 0, -X for side 1) with a slight front-camera turn
+          const baseYaw = side === 0 ? Math.PI * 0.5 - 0.16 : -Math.PI * 0.5 + 0.16;
+          const baseScale = 1.28;
+          group.position.set(0, 0.02, 0);
+          group.scale.setScalar(baseScale);
+          group.rotation.y = baseYaw;
+          castle.commandDeck.add(group);
+          if (castle.commander?.unit) castle.commander.unit.visible = false;
+          this.castleCommanders[side] = {
+            group,
+            rig: group.userData.commanderRig,
+            baseScale,
+            baseYaw,
+            commander: cmd,
+          };
+        } else if (castle.commander?.unit) {
+          castle.commander.unit.visible = true;
+        }
+      }
+
+      this.castleCommanderIds[0] = id0;
+      this.castleCommanderIds[1] = id1;
+    }
+
+    for (let side = 0; side < 2; side++) {
+      if (this.commanderSkillPulse[side] > 0) {
+        this.commanderSkillPulse[side] = Math.max(0, this.commanderSkillPulse[side] - dt);
+      }
+      const entry = this.castleCommanders[side];
+      if (!entry || !this.castles[side].commandDeck.visible) continue;
+      const direction = side === 0 ? 1 : -1;
+      entry.group.visible = walk > 0;
+      entry.group.position.x = -direction * 2.65 * (1 - walk);
+
+      const pulseNorm = this.commanderSkillPulse[side] > 0 ? this.commanderSkillPulse[side] / 1.65 : 0;
+      const pulseWave = Math.sin(pulseNorm * Math.PI);
+      const skillActive = (sim.commanderState?.[side]?.skillActiveTimer ?? 0) > 0;
+      const hover = Math.min(1.25, (sim.rallying?.[side] ? 0.45 : 0) + (skillActive ? 0.35 : 0) + pulseWave * 1.1);
+
+      const turn = THREE.MathUtils.smoothstep(walk, 0.72, 1);
+      const yaw = THREE.MathUtils.lerp(direction * Math.PI / 2, entry.baseYaw, turn);
+      animateCommanderRig(entry.rig, this.time, hover, yaw, 0);
+
+      const stride = Math.sin(walk * Math.PI * 6) * (1 - turn);
+      entry.rig.leftLeg.rotation.x = stride * 0.75;
+      entry.rig.rightLeg.rotation.x = -stride * 0.75;
+      entry.rig.leftArm.rotation.x -= stride * 0.55;
+      entry.rig.rightArm.rotation.x += stride * 0.55;
+
+      // Brief heroic scale & elevation pulse when casting commander skill
+      const scale = entry.baseScale * (1 + pulseWave * 0.24);
+      entry.group.scale.setScalar(scale);
+      entry.group.position.y = 0.02 + Math.abs(stride) * 0.12 + pulseWave * 0.42;
+
+      if (entry.rig.auraRing && entry.rig.auraMat) {
+        entry.rig.auraRing.visible = walk === 1;
+        const idlePulse = 0.5 + 0.5 * Math.sin(this.time * 3.1 + side * Math.PI);
+        const ringScale = 1 + idlePulse * 0.04 + pulseWave * 0.36;
+        entry.rig.auraRing.scale.set(ringScale, 1 + pulseWave * 0.6, ringScale);
+        entry.rig.auraRing.rotation.y = this.time * (0.45 + pulseWave * 2.2) * (side === 0 ? 1 : -1);
+        entry.rig.auraMat.emissiveIntensity = 0.55 + idlePulse * 0.25 + pulseWave * 2.4;
+        entry.rig.auraMat.opacity = Math.min(1, 0.72 + pulseWave * 0.28);
+      }
+    }
   }
 
   dispose() {
@@ -4435,6 +5055,16 @@ export class BattleScene3D {
     this.scoreboard.texture.dispose();
     this.scoreboard.display.geometry.dispose();
     this.scoreboard.display.material.dispose();
+    for (const entry of this.backdropCastles || []) {
+      disposeCommanderCastleDecor(entry.castle);
+      entry.plinth?.geometry?.dispose?.();
+    }
+    this.backdropCastles = [];
+    for (const { group } of this.scoreboard.spectators.roster) disposeCommanderObject3D(group);
+    for (const batch of this.scoreboard.spectators.batches) {
+      batch.material.dispose();
+      batch.dispose();
+    }
     this.forestSign.plate.geometry.dispose();
     this.forestSign.plate.material.map.dispose();
     this.forestSign.plate.material.dispose();
@@ -4448,8 +5078,16 @@ export class BattleScene3D {
       if (mesh.isInstancedMesh) mesh.dispose();
     });
     this.moatWildlife.palette.dispose();
-    for (const { commandDeck } of this.castles) {
-      commandDeck.traverse(mesh => {
+    for (let side = 0; side < 2; side++) {
+      if (this.castleCommanders?.[side]?.group) {
+        this.castles[side].commandDeck.remove(this.castleCommanders[side].group);
+        disposeCommanderObject3D(this.castleCommanders[side].group);
+        this.castleCommanders[side] = null;
+      }
+    }
+    for (const castle of this.castles) {
+      disposeCommanderCastleDecor(castle);
+      castle.commandDeck.traverse(mesh => {
         if (mesh.isInstancedMesh) mesh.dispose();
       });
     }

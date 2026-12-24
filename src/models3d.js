@@ -3,8 +3,15 @@ import {
   CASTLE_MAX_HP,
   CASTLE_HEIGHT,
   CASTLE_HALF_WIDTH,
+  FIELD_COLUMNS,
+  FIELD_ROWS,
+  FRONT_STANDS,
+  GAME_WIDTH,
+  EARTH_WALL_HALF_WIDTH,
+  EARTH_WALL_HEIGHT,
   Role,
   ArrowKind,
+  ARROW_MAGIC_ELEMENT,
   MagicElement,
   MAGIC_ELEMENT_META,
   FlightPhase,
@@ -13,6 +20,8 @@ import {
   gameToWorldY,
   laneToWorldZ,
 } from './constants.js';
+import { renderCommanderEmblemSvg } from './commanders.js';
+import { applyCommanderCastleArchitecture } from './commander-castles3d.js';
 
 // ============================================================================
 // Minecraft Voxel Palette & Procedural 16x16 Pixel-Art Texture System
@@ -66,10 +75,187 @@ const PALETTE = {
 };
 
 const _texCache = new Map();
+const _texEntries = new Map(); // fullKey -> { tex, kind, size }
+const _emblemTexCache = new Map(); // cacheKey -> THREE.CanvasTexture
 const _matCache = new Map();
 const _geoCache = new Map();
 const _sharedMaterials = new Set();
 const _sharedGeometries = new Set();
+const _sideColorBindings = [new Map(), new Map()]; // side -> Map<material, { slot, emissive }>
+
+const _tmpColorA = new THREE.Color();
+const _tmpColorB = new THREE.Color();
+const _tmpHslA = { h: 0, s: 0, l: 0 };
+const _tmpHslB = { h: 0, s: 0, l: 0 };
+
+function hexNumToCss(hex) {
+  return `#${(hex >>> 0).toString(16).padStart(6, '0')}`;
+}
+
+function shiftCssColor(cssOrHex, deltaL = 0, deltaS = 0, deltaH = 0) {
+  _tmpColorA.set(cssOrHex);
+  _tmpColorA.getHSL(_tmpHslA);
+  _tmpColorA.setHSL(
+    (_tmpHslA.h + deltaH + 1) % 1,
+    THREE.MathUtils.clamp(_tmpHslA.s + deltaS, 0.08, 0.96),
+    THREE.MathUtils.clamp(_tmpHslA.l + deltaL, 0.08, 0.92),
+  );
+  return `#${_tmpColorA.getHexString()}`;
+}
+
+function colorsTooSimilar(hexA, hexB) {
+  if (!hexA || !hexB) return false;
+  _tmpColorA.set(hexA);
+  _tmpColorB.set(hexB);
+  _tmpColorA.getHSL(_tmpHslA);
+  _tmpColorB.getHSL(_tmpHslB);
+  const dh = Math.min(Math.abs(_tmpHslA.h - _tmpHslB.h), 1 - Math.abs(_tmpHslA.h - _tmpHslB.h));
+  const dl = Math.abs(_tmpHslA.l - _tmpHslB.l);
+  return dh < 0.085 && dl < 0.22;
+}
+
+function makeDefaultSidePalette(side) {
+  if (side === 0) {
+    return {
+      commander: null,
+      primary: PALETTE.leftPrimary,
+      secondary: PALETTE.leftSecondary,
+      accent: PALETTE.leftAccent,
+      dark: 0x153b90,
+      trim: PALETTE.leftTrim,
+      primaryCss: '#2b6cb0',
+      secondaryCss: '#1e40af',
+      accentCss: '#38bdf8',
+      darkCss: '#153b90',
+      trimCss: '#7dd3fc',
+    };
+  }
+  return {
+    commander: null,
+    primary: PALETTE.rightPrimary,
+    secondary: PALETTE.rightSecondary,
+    accent: PALETTE.rightAccent,
+    dark: 0x7f1d1d,
+    trim: PALETTE.rightTrim,
+    primaryCss: '#c53030',
+    secondaryCss: '#7f1d1d',
+    accentCss: '#ef4444',
+    darkCss: '#7f1d1d',
+    trimCss: '#f59e0b',
+  };
+}
+
+const _sidePalettes = [makeDefaultSidePalette(0), makeDefaultSidePalette(1)];
+
+const SIDE_TEX_KINDS = [
+  new Set(['woolBlue', 'bannerBlue', 'diamondArmor', 'heavyPlateBlue', 'greatshieldBlue', 'mageRobeBlue', 'mageHatBlue', 'spellbookCoverBlue', 'drakeBlue']),
+  new Set(['woolRed', 'bannerRed', 'netheriteGold', 'heavyPlateRed', 'greatshieldRed', 'mageRobeRed', 'mageHatRed', 'spellbookCoverRed', 'drakeRed']),
+];
+
+function registerSideColorMat(side, mat, slot, emissive = false) {
+  if (!mat) return mat;
+  _sideColorBindings[side].set(mat, { slot, emissive });
+  const pal = _sidePalettes[side];
+  if (pal && pal[slot] !== undefined) {
+    mat.color.setHex(pal[slot]);
+    if (emissive && mat.emissive) mat.emissive.setHex(pal[slot]);
+  }
+  return mat;
+}
+
+function drawEmblemSvgRects(ctx, svgStr, ox, oy, scale) {
+  if (!svgStr) return;
+  const re = /<rect\s+[^>]*x="([^"]+)"[^>]*y="([^"]+)"[^>]*width="([^"]+)"[^>]*height="([^"]+)"[^>]*fill="([^"]+)"/g;
+  let m;
+  while ((m = re.exec(svgStr)) !== null) {
+    const x = parseFloat(m[1]);
+    const y = parseFloat(m[2]);
+    const w = parseFloat(m[3]);
+    const h = parseFloat(m[4]);
+    ctx.fillStyle = m[5];
+    ctx.fillRect(
+      Math.round(ox + x * scale),
+      Math.round(oy + y * scale),
+      Math.max(1, Math.round(w * scale)),
+      Math.max(1, Math.round(h * scale)),
+    );
+  }
+}
+
+function getCommanderFlagTexture(commander, wide = false, pal = null) {
+  if (typeof document === 'undefined' || !commander) return null;
+  const primaryCss = pal?.primaryCss || commander.color || '#2b6cb0';
+  const darkCss = pal?.darkCss || commander.darkColor || '#1e3a8a';
+  const accentCss = pal?.accentCss || commander.accent || '#bae6fd';
+  const cacheKey = `${commander.id}_${wide ? 'wide' : 'sq'}_${primaryCss}_${darkCss}_${accentCss}`;
+  if (_emblemTexCache.has(cacheKey)) return _emblemTexCache.get(cacheKey);
+
+  const w = wide ? 128 : 64;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  // Outer dark heraldic border
+  ctx.fillStyle = darkCss;
+  ctx.fillRect(0, 0, w, h);
+
+  // Inner primary banner field with subtle woven pixel texture
+  const pad = wide ? 4 : 3;
+  ctx.fillStyle = primaryCss;
+  ctx.fillRect(pad, pad, w - pad * 2, h - pad * 2);
+
+  const shadeA = shiftCssColor(primaryCss, 0.04, 0);
+  const shadeB = shiftCssColor(primaryCss, -0.05, 0);
+  const rand = mulberry32(
+    cacheKey.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 4242),
+  );
+  for (let y = pad; y < h - pad; y += 2) {
+    for (let x = pad; x < w - pad; x += 2) {
+      const r = rand();
+      if (r < 0.25) {
+        ctx.fillStyle = shadeA;
+        ctx.fillRect(x, y, 2, 2);
+      } else if (r > 0.78) {
+        ctx.fillStyle = shadeB;
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+  }
+
+  // Top & bottom accent trim stripes
+  ctx.fillStyle = accentCss;
+  ctx.fillRect(0, 0, w, 3);
+  ctx.fillRect(0, h - 3, w, 3);
+  if (wide) {
+    // Decorative vertical chevron/hoist stripes on wide waving flag
+    ctx.fillStyle = darkCss;
+    ctx.fillRect(0, 3, 6, h - 6);
+    ctx.fillStyle = accentCss;
+    ctx.fillRect(6, 3, 3, h - 6);
+    ctx.fillRect(w - 5, 3, 2, h - 6);
+  }
+
+  // Draw crisp 16x16 commander emblem SVG centered on the flag
+  const svgStr = renderCommanderEmblemSvg(commander);
+  const emblemScale = 3; // 16 * 3 = 48px
+  const emblemSize = 16 * emblemScale;
+  const ox = Math.floor((w - emblemSize) * 0.5);
+  const oy = Math.floor((h - emblemSize) * 0.5);
+  drawEmblemSvgRects(ctx, svgStr, ox, oy, emblemScale);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _emblemTexCache.set(cacheKey, tex);
+  return tex;
+}
 
 function getBasicMat(key, opts) {
   if (_matCache.has(key)) return _matCache.get(key);
@@ -91,6 +277,27 @@ function getPlaneGeo(w, h) {
   const key = `plane_${w}_${h}`;
   if (!_geoCache.has(key)) {
     const geo = new THREE.PlaneGeometry(w, h);
+    _geoCache.set(key, geo);
+    _sharedGeometries.add(geo);
+  }
+  return _geoCache.get(key);
+}
+
+function getCastleBrickGeo(w, h, d, bottom = 0) {
+  const key = `castleBricks_${w}_${h}_${d}_${bottom}`;
+  if (!_geoCache.has(key)) {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const uv = geo.getAttribute('uv');
+    // BoxGeometry has four vertices per face: ±X, ±Y, ±Z. Use world-sized
+    // bricks on each face and keep vertical courses aligned across tiers.
+    for (let face = 0; face < 6; face++) {
+      const horizontal = face < 2 ? d : w;
+      const vertical = face === 2 || face === 3 ? d : h;
+      const verticalOffset = face === 2 || face === 3 ? 0 : bottom;
+      for (let i = face * 4; i < face * 4 + 4; i++) {
+        uv.setXY(i, uv.getX(i) * horizontal / 2.1, (uv.getY(i) * vertical + verticalOffset) / 1.05);
+      }
+    }
     _geoCache.set(key, geo);
     _sharedGeometries.add(geo);
   }
@@ -141,6 +348,7 @@ function makePixelTexture(key, drawFn, size = 16, repeatX = 1, repeatY = 1) {
   }
   tex.needsUpdate = true;
   _texCache.set(fullKey, tex);
+  _texEntries.set(fullKey, { tex, kind: key, drawFn, size });
   return tex;
 }
 
@@ -225,27 +433,39 @@ function getBlockTexture(kind, repeatX = 1, repeatY = 1) {
             ctx.fillRect(x, y, 1, 1);
           }
         }
-      } else if (kind === 'woolBlue') {
-        fillNoise(['#2b6cb0', '#255d99', '#1e40af', '#347cc9', '#2b6cb0']);
-      } else if (kind === 'woolRed') {
-        fillNoise(['#c53030', '#ad2828', '#7f1d1d', '#dc3a3a', '#c53030']);
+      } else if (kind === 'woolNeutral') {
+        fillNoise(['#f4f4f5', '#e4e4e7', '#d4d4d8', '#fafafa', '#ececef']);
+      } else if (kind === 'woolBlue' || kind === 'woolRed') {
+        const pal = _sidePalettes[kind === 'woolBlue' ? 0 : 1];
+        fillNoise([
+          pal.primaryCss,
+          shiftCssColor(pal.primaryCss, -0.05, 0),
+          pal.darkCss,
+          shiftCssColor(pal.primaryCss, 0.06, 0),
+          pal.primaryCss,
+        ]);
       } else if (kind === 'bannerBlue' || kind === 'bannerRed') {
-        const isBlue = kind === 'bannerBlue';
-        // The same winged diamond and three-point crown fly above each army.
-        ctx.fillStyle = isBlue ? '#153b90' : '#8c1833';
+        const sideIdx = kind === 'bannerBlue' ? 0 : 1;
+        const pal = _sidePalettes[sideIdx];
+        ctx.fillStyle = pal.darkCss;
         ctx.fillRect(0, 0, s, s);
-        ctx.fillStyle = isBlue ? '#1566dc' : '#d32c39';
+        ctx.fillStyle = pal.primaryCss;
         ctx.fillRect(1, 1, 14, 14);
-        ctx.fillStyle = isBlue ? '#99e7ff' : '#ffbd43';
+        ctx.fillStyle = pal.accentCss;
         ctx.fillRect(0, 0, 16, 1);
         ctx.fillRect(0, 15, 16, 1);
-        const crest = isBlue
-          ? ['.....##.....','....####....','##.######.##','####.##.####','.###.##.###.','..##.##.##..','....####....','.....##.....']
-          : ['.....##.....','#...####...#','##..####..##','###.####.###','############','.##########.','............','.##########.'];
-        crest.forEach((row, y) => {
-          ctx.fillStyle = y < 4 ? (isBlue ? '#f6fdff' : '#fff3ae') : (isBlue ? '#99e7ff' : '#ffbd43');
-          for (let x = 0; x < row.length; x++) if (row[x] === '#') ctx.fillRect(2 + x, 4 + y, 1, 1);
-        });
+        if (pal.commander) {
+          drawEmblemSvgRects(ctx, renderCommanderEmblemSvg(pal.commander), 0, 0, 1);
+        } else {
+          const isBlue = sideIdx === 0;
+          const crest = isBlue
+            ? ['.....##.....','....####....','##.######.##','####.##.####','.###.##.###.','..##.##.##..','....####....','.....##.....']
+            : ['.....##.....','#...####...#','##..####..##','###.####.###','############','.##########.','............','.##########.'];
+          crest.forEach((row, y) => {
+            ctx.fillStyle = y < 4 ? (isBlue ? '#f6fdff' : '#fff3ae') : pal.accentCss;
+            for (let x = 0; x < row.length; x++) if (row[x] === '#') ctx.fillRect(2 + x, 4 + y, 1, 1);
+          });
+        }
       } else if (kind === 'ironBlock') {
         fillNoise(['#d4d4d8', '#e4e4e7', '#c4c4cc']);
         ctx.fillStyle = '#a1a1aa';
@@ -256,21 +476,22 @@ function getBlockTexture(kind, repeatX = 1, repeatY = 1) {
         ctx.fillStyle = '#f4f4f5';
         ctx.fillRect(1, 1, s - 2, 1);
         ctx.fillRect(1, 1, 1, s - 2);
-      } else if (kind === 'diamondArmor') {
-        fillNoise(['#38bdf8', '#22d3ee', '#0ea5e9', '#67e8f9']);
-        ctx.fillStyle = '#0369a1';
+      } else if (kind === 'diamondArmor' || kind === 'netheriteGold') {
+        const pal = _sidePalettes[kind === 'diamondArmor' ? 0 : 1];
+        const base = pal.commander ? pal.primaryCss : (kind === 'diamondArmor' ? '#38bdf8' : '#b63345');
+        fillNoise([
+          base,
+          shiftCssColor(base, 0.05, 0),
+          shiftCssColor(base, -0.05, 0),
+          pal.accentCss,
+        ]);
+        ctx.fillStyle = pal.darkCss;
         ctx.fillRect(0, s - 1, s, 1);
         ctx.fillRect(s - 1, 0, 1, s);
-        ctx.fillStyle = '#cffafe';
+        ctx.fillStyle = pal.trimCss;
+        ctx.fillRect(0, 0, s, 1);
         ctx.fillRect(1, 1, 4, 1);
         ctx.fillRect(1, 2, 2, 1);
-      } else if (kind === 'netheriteGold') {
-        fillNoise(['#b63345', '#9c2d40', '#cd4750', '#982d42']);
-        ctx.fillStyle = '#f59e0b';
-        ctx.fillRect(0, 0, s, 1);
-        ctx.fillRect(0, s - 1, s, 1);
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(6, 6, 4, 4);
       } else if (kind === 'hayBale') {
         const straw = ['#d4b43a', '#c2a32e', '#e5c74d', '#b39526'];
         for (let y = 0; y < s; y++) {
@@ -289,14 +510,15 @@ function getBlockTexture(kind, repeatX = 1, repeatY = 1) {
         ctx.fillRect(2, 2, 3, 2);
         ctx.fillRect(10, 6, 3, 2);
         ctx.fillRect(4, 11, 3, 2);
-      } else if (kind === 'drakeBlue') {
-        fillNoise(['#285bc4', '#326fc7', '#3066da', '#204ea5']);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(2, 3, 2, 2);
-        ctx.fillRect(10, 9, 2, 2);
-      } else if (kind === 'drakeRed') {
-        fillNoise(['#c73635', '#d94439', '#bd3039', '#aa2434']);
-        ctx.fillStyle = '#f59e0b';
+      } else if (kind === 'drakeBlue' || kind === 'drakeRed') {
+        const pal = _sidePalettes[kind === 'drakeBlue' ? 0 : 1];
+        fillNoise([
+          pal.primaryCss,
+          shiftCssColor(pal.primaryCss, 0.05, 0),
+          shiftCssColor(pal.primaryCss, -0.06, 0),
+          pal.darkCss,
+        ]);
+        ctx.fillStyle = pal.accentCss;
         ctx.fillRect(2, 3, 2, 2);
         ctx.fillRect(10, 9, 2, 2);
       } else if (kind === 'horseWhite') {
@@ -364,58 +586,60 @@ function getBlockTexture(kind, repeatX = 1, repeatY = 1) {
         ctx.fillStyle = '#f59e0b';
         ctx.fillRect(7, 14, 2, 1);
       } else if (kind === 'mageRobeBlue' || kind === 'mageRobeRed') {
-        const isBlue = kind === 'mageRobeBlue';
-        fillNoise(
-          isBlue
-            ? ['#1e3a8a', '#1d4ed8', '#172554', '#23469e']
-            : ['#7f1d1d', '#991b1b', '#450a0a', '#6b1414']
-        );
-        // Ornate gold vertical stole borders
-        ctx.fillStyle = '#f59e0b';
+        const pal = _sidePalettes[kind === 'mageRobeBlue' ? 0 : 1];
+        fillNoise([
+          pal.darkCss,
+          pal.primaryCss,
+          shiftCssColor(pal.darkCss, -0.05, 0),
+          shiftCssColor(pal.primaryCss, -0.06, 0),
+        ]);
+        // Ornate vertical stole borders
+        ctx.fillStyle = pal.trimCss;
         ctx.fillRect(5, 0, 1, 16);
         ctx.fillRect(10, 0, 1, 16);
         // Inner dark rune stole
-        ctx.fillStyle = isBlue ? '#0f172a' : '#230910';
+        ctx.fillStyle = shiftCssColor(pal.darkCss, -0.1, 0);
         ctx.fillRect(6, 0, 4, 16);
         // Glowing pixel runes down stole
-        ctx.fillStyle = isBlue ? '#38bdf8' : '#e879f9';
+        ctx.fillStyle = pal.accentCss;
         ctx.fillRect(7, 2, 2, 2);
         ctx.fillRect(7, 6, 2, 2);
         ctx.fillRect(7, 11, 2, 2);
-        // Gold waist sash & buckle
-        ctx.fillStyle = '#d97706';
+        // Waist sash & buckle
+        ctx.fillStyle = pal.trimCss;
         ctx.fillRect(0, 9, 16, 2);
         ctx.fillStyle = '#fef08a';
         ctx.fillRect(6, 9, 4, 2);
-        // Gold bottom hem
-        ctx.fillStyle = '#f59e0b';
+        // Bottom hem
+        ctx.fillStyle = pal.trimCss;
         ctx.fillRect(0, 14, 16, 2);
       } else if (kind === 'mageHatBlue' || kind === 'mageHatRed') {
-        const isBlue = kind === 'mageHatBlue';
-        fillNoise(
-          isBlue
-            ? ['#172554', '#1e3a8a', '#1e40af', '#152047']
-            : ['#450a0a', '#7f1d1d', '#5c1111', '#38080c']
-        );
+        const pal = _sidePalettes[kind === 'mageHatBlue' ? 0 : 1];
+        fillNoise([
+          pal.darkCss,
+          pal.primaryCss,
+          shiftCssColor(pal.darkCss, -0.04, 0),
+          shiftCssColor(pal.primaryCss, -0.08, 0),
+        ]);
         // Subtle celestial/arcane pixel flecks
-        ctx.fillStyle = isBlue ? '#38bdf8' : '#f59e0b';
+        ctx.fillStyle = pal.accentCss;
         ctx.fillRect(3, 4, 1, 1);
         ctx.fillRect(11, 7, 1, 1);
         ctx.fillRect(6, 11, 1, 1);
-        // Gold lower trim
-        ctx.fillStyle = '#f59e0b';
+        // Lower trim
+        ctx.fillStyle = pal.trimCss;
         ctx.fillRect(0, 15, 16, 1);
       } else if (kind === 'spellbookCoverBlue' || kind === 'spellbookCoverRed') {
-        const isBlue = kind === 'spellbookCoverBlue';
-        fillNoise(isBlue ? ['#1e293b', '#172554', '#0f172a'] : ['#3b0d14', '#4c1019', '#2b090e']);
-        // Gold corner brackets
-        ctx.fillStyle = '#f59e0b';
+        const pal = _sidePalettes[kind === 'spellbookCoverBlue' ? 0 : 1];
+        fillNoise([pal.darkCss, shiftCssColor(pal.darkCss, -0.05, 0), shiftCssColor(pal.darkCss, 0.04, 0)]);
+        // Corner brackets
+        ctx.fillStyle = pal.trimCss;
         ctx.fillRect(0, 0, 3, 3);
         ctx.fillRect(13, 0, 3, 3);
         ctx.fillRect(0, 13, 3, 3);
         ctx.fillRect(13, 13, 3, 3);
         // Glowing center rune seal
-        ctx.fillStyle = isBlue ? '#38bdf8' : '#e879f9';
+        ctx.fillStyle = pal.accentCss;
         ctx.fillRect(6, 5, 4, 6);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(7, 7, 2, 2);
@@ -428,26 +652,24 @@ function getBlockTexture(kind, repeatX = 1, repeatY = 1) {
         ctx.fillRect(2, 12, 8, 1);
       } else if (kind === 'heavyPlateBlue' || kind === 'heavyPlateRed') {
         const isBlue = kind === 'heavyPlateBlue';
-        fillNoise(
-          isBlue
-            ? ['#38bdf8', '#0ea5e9', '#22d3ee', '#0284c7']
-            : ['#dc4547', '#bc3240', '#e55a4d', '#b73445']
-        );
+        const pal = _sidePalettes[isBlue ? 0 : 1];
+        fillNoise([
+          pal.primaryCss,
+          shiftCssColor(pal.primaryCss, 0.06, 0),
+          shiftCssColor(pal.primaryCss, -0.06, 0),
+          pal.accentCss,
+        ]);
         // Dark beveled bottom/right plate seams
-        ctx.fillStyle = isBlue ? '#0369a1' : '#181115';
+        ctx.fillStyle = pal.darkCss;
         ctx.fillRect(0, s - 1, s, 1);
         ctx.fillRect(s - 1, 0, 1, s);
         ctx.fillRect(0, 7, s, 1);
-        // Bright top/left specular highlight (blue) or gold border trim (red)
-        ctx.fillStyle = isBlue ? '#e0f2fe' : '#f59e0b';
+        // Bright top/left specular highlight or trim
+        ctx.fillStyle = pal.trimCss;
         ctx.fillRect(0, 0, s, 1);
         ctx.fillRect(0, 0, 1, s);
-        if (!isBlue) {
-          ctx.fillRect(0, s - 1, s, 1);
-          ctx.fillRect(s - 1, 0, 1, s);
-        }
         // Corner iron rivets
-        ctx.fillStyle = isBlue ? '#cbd5e1' : '#a1a1aa';
+        ctx.fillStyle = '#cbd5e1';
         ctx.fillRect(2, 2, 1, 1);
         ctx.fillRect(13, 2, 1, 1);
         ctx.fillRect(2, 13, 1, 1);
@@ -456,42 +678,42 @@ function getBlockTexture(kind, repeatX = 1, repeatY = 1) {
         ctx.fillRect(2, 3, 1, 1);
         ctx.fillRect(13, 3, 1, 1);
         // Centered chest crest motif
-        ctx.fillStyle = isBlue ? '#1e3a8a' : '#dc2626';
+        ctx.fillStyle = pal.darkCss;
         ctx.fillRect(5, 4, 6, 6);
-        ctx.fillStyle = isBlue ? '#f59e0b' : '#fef08a';
+        ctx.fillStyle = pal.accentCss;
         ctx.fillRect(7, 5, 2, 4);
         ctx.fillRect(6, 6, 4, 2);
       } else if (kind === 'greatshieldBlue' || kind === 'greatshieldRed') {
-        const isBlue = kind === 'greatshieldBlue';
+        const pal = _sidePalettes[kind === 'greatshieldBlue' ? 0 : 1];
         // Inner heraldic field
-        fillNoise(
-          isBlue
-            ? ['#1e3a8a', '#1d4ed8', '#2563eb']
-            : ['#7f1d1d', '#991b1b', '#b91c1c']
-        );
+        fillNoise([
+          pal.darkCss,
+          pal.primaryCss,
+          shiftCssColor(pal.primaryCss, 0.04, 0),
+        ]);
         // 1px dark outer border
-        ctx.fillStyle = isBlue ? '#0f172a' : '#181115';
+        ctx.fillStyle = shiftCssColor(pal.darkCss, -0.1, 0);
         ctx.fillRect(0, 0, s, 1);
         ctx.fillRect(0, s - 1, s, 1);
         ctx.fillRect(0, 0, 1, s);
         ctx.fillRect(s - 1, 0, 1, s);
         // 1px metallic rim
-        ctx.fillStyle = isBlue ? '#94a3b8' : '#d97706';
+        ctx.fillStyle = pal.trimCss;
         ctx.fillRect(1, 1, s - 2, 1);
         ctx.fillRect(1, s - 2, s - 2, 1);
         ctx.fillRect(1, 1, 1, s - 2);
         ctx.fillRect(s - 2, 1, 1, s - 2);
-        // Horizontal iron/gold reinforcement bands across upper & lower thirds
-        ctx.fillStyle = isBlue ? '#cbd5e1' : '#f59e0b';
+        // Horizontal reinforcement bands
+        ctx.fillStyle = pal.accentCss;
         ctx.fillRect(2, 4, s - 4, 1);
         ctx.fillRect(2, 11, s - 4, 1);
         // Bold centered heraldic cross / aegis chevron emblem
-        ctx.fillStyle = isBlue ? '#38bdf8' : '#f59e0b';
+        ctx.fillStyle = pal.accentCss;
         ctx.fillRect(7, 2, 2, 12);
         ctx.fillRect(4, 6, 8, 2);
         ctx.fillRect(5, 8, 6, 1);
         ctx.fillRect(6, 9, 4, 1);
-        ctx.fillStyle = isBlue ? '#e0f2fe' : '#fef08a';
+        ctx.fillStyle = '#ffffff';
         ctx.fillRect(7, 6, 2, 2);
         ctx.fillRect(7, 3, 2, 1);
         // 4 corner rivet dots
@@ -501,7 +723,7 @@ function getBlockTexture(kind, repeatX = 1, repeatY = 1) {
         ctx.fillRect(2, 13, 1, 1);
         ctx.fillRect(13, 13, 1, 1);
         // Subtle battle-scratch pixels
-        ctx.fillStyle = isBlue ? '#bfdbfe' : '#fca5a5';
+        ctx.fillStyle = shiftCssColor(pal.accentCss, 0.14, -0.05);
         ctx.fillRect(4, 10, 1, 1);
         ctx.fillRect(5, 10, 1, 1);
         ctx.fillRect(11, 3, 1, 1);
@@ -619,6 +841,125 @@ function teamColors(side) {
 }
 
 /**
+ * Update a side's (0 = left, 1 = right) shared troop & castle materials and
+ * procedural pixel textures in-place to match the active commander's palette.
+ * If both sides share nearly identical colors (mirror match), side 1 shifts
+ * darker with warmer contrast trim so armies remain readable in combat.
+ */
+export function applyCommanderPalette(side, commander, otherCommander = null) {
+  if (side !== 0 && side !== 1) return;
+
+  let next;
+  if (!commander) {
+    next = makeDefaultSidePalette(side);
+  } else {
+    const mirror = Boolean(otherCommander && colorsTooSimilar(commander.color, otherCommander.color));
+    let primaryCss = commander.color || (side === 0 ? '#2b6cb0' : '#c53030');
+    let darkCss = commander.darkColor || shiftCssColor(primaryCss, -0.18, 0.04);
+    let accentCss = commander.accent || shiftCssColor(primaryCss, 0.24, -0.05);
+    let trimCss = commander.avatar?.trim || accentCss;
+
+    if (mirror && side === 1) {
+      // Distinguish mirror-match right side with deeper armor & warm gold/crimson contrast trim
+      primaryCss = shiftCssColor(primaryCss, -0.14, 0.08, 0.03);
+      darkCss = shiftCssColor(darkCss, -0.1, 0.06, 0.02);
+      accentCss = '#fbbf24';
+      trimCss = '#fda4af';
+    } else if (mirror && side === 0) {
+      primaryCss = shiftCssColor(primaryCss, 0.07, 0.04, -0.02);
+      trimCss = '#bae6fd';
+    }
+
+    const secondaryCss = darkCss;
+    next = {
+      commander,
+      primary: _tmpColorA.set(primaryCss).getHex(),
+      secondary: _tmpColorA.set(secondaryCss).getHex(),
+      accent: _tmpColorA.set(accentCss).getHex(),
+      dark: _tmpColorA.set(darkCss).getHex(),
+      trim: _tmpColorA.set(trimCss).getHex(),
+      primaryCss,
+      secondaryCss,
+      accentCss,
+      darkCss,
+      trimCss,
+    };
+  }
+
+  _sidePalettes[side] = next;
+
+  // 1. Repaint all cached pixel textures belonging to this side in-place
+  const sideKinds = SIDE_TEX_KINDS[side];
+  for (const entry of _texEntries.values()) {
+    if (!sideKinds.has(entry.kind)) continue;
+    const canvas = entry.tex.image;
+    if (!canvas || typeof canvas.getContext !== 'function') continue;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+    ctx.imageSmoothingEnabled = false;
+    entry.drawFn(ctx, entry.size);
+    entry.tex.needsUpdate = true;
+  }
+
+  // 2. Update all registered non-textured shared materials for this side
+  for (const [mat, binding] of _sideColorBindings[side].entries()) {
+    const hex = next[binding.slot];
+    if (hex === undefined) continue;
+    if (mat.color) mat.color.setHex(hex);
+    if (binding.emissive && mat.emissive) mat.emissive.setHex(hex);
+  }
+}
+
+/**
+ * Apply the commander's emblem/logo (from `renderCommanderEmblemSvg`) and palette
+ * to a castle's waving top flagpole banner, wall standards, and front hanging flags.
+ */
+export function applyCastleCommanderStyle(castleObj, commander) {
+  if (!castleObj) return;
+  const side = castleObj.side ?? 0;
+  const pal = _sidePalettes[side];
+  if (commander) {
+    const wideTex = getCommanderFlagTexture(commander, true, pal);
+    const sqTex = getCommanderFlagTexture(commander, false, pal);
+    if (castleObj.topFlagMat && wideTex) {
+      castleObj.topFlagMat.map = wideTex;
+      castleObj.topFlagMat.color.setHex(0xffffff);
+      castleObj.topFlagMat.needsUpdate = true;
+    }
+    if (castleObj.bannerMat && sqTex) {
+      castleObj.bannerMat.map = sqTex;
+      castleObj.bannerMat.color.setHex(0xffffff);
+      castleObj.bannerMat.needsUpdate = true;
+    }
+    if (castleObj.roofWoolMat) {
+      const neutralTex = getBlockTexture('woolNeutral');
+      if (neutralTex && castleObj.roofWoolMat.map !== neutralTex) {
+        castleObj.roofWoolMat.map = neutralTex;
+        castleObj.roofWoolMat.needsUpdate = true;
+      }
+    }
+  } else {
+    const fallbackTex = getBlockTexture(side === 0 ? 'bannerBlue' : 'bannerRed');
+    if (castleObj.topFlagMat && fallbackTex) {
+      castleObj.topFlagMat.map = fallbackTex;
+      castleObj.topFlagMat.needsUpdate = true;
+    }
+    if (castleObj.bannerMat && fallbackTex) {
+      castleObj.bannerMat.map = fallbackTex;
+      castleObj.bannerMat.needsUpdate = true;
+    }
+    if (castleObj.roofWoolMat) {
+      const teamWoolTex = getBlockTexture(side === 0 ? 'woolBlue' : 'woolRed');
+      if (teamWoolTex && castleObj.roofWoolMat.map !== teamWoolTex) {
+        castleObj.roofWoolMat.map = teamWoolTex;
+        castleObj.roofWoolMat.needsUpdate = true;
+      }
+    }
+  }
+  applyCommanderCastleArchitecture(castleObj, commander);
+}
+
+/**
  * Helper: Build a classic Minecraft 8x8x8 Steve/Villager head facing +X.
  */
 function createMinecraftHead(faceTexKey, hairColor, size = 0.62) {
@@ -633,7 +974,7 @@ function createMinecraftHead(faceTexKey, hairColor, size = 0.62) {
 /**
  * Helper: Build a glowing Minecraft voxel torch (wood stick + stacked flickering flame cubes).
  */
-function createVoxelTorch(scale = 1.0) {
+function createVoxelTorch(scale = 1.0, outerMat = null, innerMat = null) {
   const torchGroup = new THREE.Group();
   const stick = enableShadow(
     new THREE.Mesh(getBoxGeo(0.22 * scale, 0.95 * scale, 0.22 * scale), voxelMat(PALETTE.oakLog, { tex: 'oakLog' }))
@@ -647,13 +988,13 @@ function createVoxelTorch(scale = 1.0) {
 
   const outerFlame = new THREE.Mesh(
     getBoxGeo(0.36 * scale, 0.48 * scale, 0.36 * scale),
-    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9 })
+    outerMat || new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9 })
   );
   outerFlame.position.y = 1.24 * scale;
 
   const innerFlame = new THREE.Mesh(
     getBoxGeo(0.22 * scale, 0.32 * scale, 0.22 * scale),
-    new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.98 })
+    innerMat || new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.98 })
   );
   innerFlame.position.y = 1.2 * scale;
 
@@ -796,6 +1137,37 @@ export function voxelProp(rows, material = voxelMat(0xffffff)) {
   });
   mesh.receiveShadow = true;
   return mesh;
+}
+
+function towerStoneRelief(width, height, splitY, outsideX, outsideZ, material) {
+  const face = width / 2;
+  const lower = [
+    [0xd0d0d0, 0, 0.62, 0, width + 0.44, 0.48, width + 0.44],
+    [0xfafafa, 0, 1.02, 0, width + 0.26, 0.24, width + 0.26],
+    [0xf0f0f0, 0, splitY - 0.12, 0, width + 0.18, 0.24, width + 0.18],
+  ];
+  const upper = [[0xd4d4d4, 0, height - 0.48, 0, width + 0.24, 0.24, width + 0.24]];
+  for (let y = 1.48, course = 0; y < height - 0.63; y += 0.58, course++) {
+    if (Math.abs(y - splitY) < 0.31) continue;
+    const rows = y < splitY ? lower : upper;
+    const longX = course % 2 === 0 ? 0.42 : 0.64;
+    const longZ = course % 2 === 0 ? 0.64 : 0.42;
+    const tint = course % 3 === 0 ? 0xbec6d0 : 0xf1f5f9;
+    rows.push(
+      [tint, outsideX * (face - 0.2), y, outsideZ * face, longX, 0.47, 0.22],
+      [tint, outsideX * face, y, outsideZ * (face - 0.18), 0.22, 0.47, longZ],
+      [tint, -outsideX * (face - 0.18), y, outsideZ * face, longZ, 0.47, 0.22],
+      [tint, outsideX * face, y, -outsideZ * (face - 0.18), 0.22, 0.47, longX],
+    );
+  }
+  for (let i = -2; i <= 2; i++) {
+    const along = i * width * 0.19;
+    upper.push(
+      [0xd6d6d6, along, height - 0.19, outsideZ * (face + 0.1), 0.26, 0.38, 0.4],
+      [0xd6d6d6, outsideX * (face + 0.1), height - 0.19, along, 0.4, 0.38, 0.26],
+    );
+  }
+  return [voxelProp(lower, material), voxelProp(upper, material)];
 }
 
 function createCastleCommander(colors, faceDir) {
@@ -958,8 +1330,6 @@ export function createCastle(side) {
   // Cloned per-castle masonry materials so hit flash only affects the hit castle
   const stoneBrickMat = voxelMat(PALETTE.stoneLight, {
     tex: 'stoneBricks',
-    rx: 3,
-    ry: 1,
     roughness: 0.94,
     unique: true,
   });
@@ -998,8 +1368,8 @@ export function createCastle(side) {
     roughness: 0.92,
     unique: true,
   });
-  const oakLogMat = voxelMat(PALETTE.oakLog, { tex: 'oakLog', rx: 1, ry: 2, roughness: 0.94 });
-  const ironMat = voxelMat(PALETTE.iron, { tex: 'ironBlock', roughness: 0.45, metalness: 0.6 });
+  const oakLogMat = voxelMat(PALETTE.oakLog, { tex: 'oakLog', rx: 1, ry: 2, roughness: 0.94, unique: true });
+  const ironMat = voxelMat(PALETTE.iron, { tex: 'ironBlock', roughness: 0.45, metalness: 0.6, unique: true });
   const roofWoolMat = voxelMat(c.primary, {
     tex: c.woolTex,
     rx: 2,
@@ -1007,11 +1377,13 @@ export function createCastle(side) {
     roughness: 0.95,
     unique: true,
   });
-  const bannerMat = voxelMat(c.cloth, { tex: c.bannerTex, roughness: 0.9, side: 'd' });
+  const bannerMat = voxelMat(c.cloth, { tex: c.bannerTex, roughness: 0.9, side: 'd', unique: true });
+  const topFlagMat = voxelMat(c.cloth, { tex: c.bannerTex, roughness: 0.9, side: 'd', unique: true });
   const trimMat = voxelMat(c.accent, {
-    tex: c.armorTex,
-    roughness: 0.4,
-    metalness: 0.55,
+    tex: 'ironBlock',
+    roughness: 0.48,
+    metalness: 0.32,
+    unique: true,
   });
   const windowMat = voxelMat(0xfef08a, {
     emissive: 0xf59e0b,
@@ -1019,6 +1391,8 @@ export function createCastle(side) {
     roughness: 0.35,
     unique: true,
   });
+  const torchOuterMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9 });
+  const torchInnerMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.98 });
 
   const flashMats = [stoneBrickMat, stoneBrickSingleMat, cobbleMat, cobbleSingleMat, roofWoolMat];
 
@@ -1029,21 +1403,40 @@ export function createCastle(side) {
 
   // Modular 3-tier stone-brick keep body so upper tiers visibly break away
   const tierH = keepH / 3;
-  const keepLower = enableShadow(new THREE.Mesh(getBoxGeo(w, tierH + 0.04, d * 0.78), stoneBrickMat));
+  const keepLower = enableShadow(new THREE.Mesh(getCastleBrickGeo(w, tierH + 0.04, d * 0.78), stoneBrickMat));
   keepLower.position.y = tierH * 0.5;
-  const keepMid = enableShadow(new THREE.Mesh(getBoxGeo(w, tierH + 0.04, d * 0.78), stoneBrickMat));
+  const keepMid = enableShadow(new THREE.Mesh(getCastleBrickGeo(w, tierH + 0.04, d * 0.78, tierH), stoneBrickMat));
   keepMid.position.y = tierH * 1.5;
-  const keepUpper = enableShadow(new THREE.Mesh(getBoxGeo(w, tierH + 0.04, d * 0.78), stoneBrickMat));
+  const keepUpper = enableShadow(new THREE.Mesh(getCastleBrickGeo(w, tierH + 0.04, d * 0.78, tierH * 2), stoneBrickMat));
   keepUpper.position.y = tierH * 2.5;
   structureRoot.add(keepLower, keepMid, keepUpper);
+  // Barred cellar recesses below the balcony, with separate stone and iron batches.
+  const cellarStone = [];
+  const cellarGrilles = [];
+  for (const sideZ of [-1, 1]) {
+    const wallZ = d * 0.39 * sideZ;
+    cellarStone.push([0xc4c4c4, 0, 0.52 - tierH / 2, wallZ + sideZ * 0.08, w, 0.25, 0.23]);
+    for (const x of [-1.36, 1.36]) {
+      cellarStone.push(
+        [0xe5e5e5, x, -0.34, wallZ + sideZ * 0.17, 0.92, 0.27, 0.36],
+        [0xd2d2d2, x, 0.95, wallZ + sideZ * 0.14, 1.04, 0.23, 0.31],
+        [0xdadada, x, 1.11, wallZ + sideZ * 0.13, 0.52, 0.16, 0.3],
+      );
+      cellarGrilles.push(
+        [0x20232b, x, 0.3, wallZ + sideZ * 0.08, 0.78, 1.1, 0.18],
+        [0x999eaa, x, 0.29, wallZ + sideZ * 0.19, 0.68, 0.11, 0.11],
+      );
+      for (const offset of [-0.18, 0, 0.18]) {
+        cellarGrilles.push([0x8d98a6, x + offset, 0.3, wallZ + sideZ * 0.2, 0.065, 1.0, 0.13]);
+      }
+    }
+  }
+  keepLower.add(voxelProp(cellarStone, stoneBrickSingleMat), voxelProp(cellarGrilles));
 
   // Recessed balcony between the corner towers. Parent it to the breakable tier.
   const timber = 0x673b2b, brass = 0xffbf49, ink = 0x292439;
-  const cloth = side === 0 ? 0x2266d5 : 0xc83042;
-  const piping = side === 0 ? 0xa3edff : brass;
   const balcony = voxelProp([
     [ink,0,0,0, 3.4,2.85,0.25], [timber,0,-1.27,0.8, 3.85,0.35,2.1],
-    [cloth,0,1.42,0.7, 3.9,0.34,1.85], [piping,0,1.23,1.52, 3.94,0.15,0.26],
     ...[-1,1].flatMap(s => [
       [timber,s*1.64,0,1.43, 0.24,2.65,0.24], [brass,s*1.64,0.92,1.43, 0.34,0.27,0.34],
       [0xffc261,s*1.04,0.26,0.14, 0.65,1.55,0.12], [timber,s*1.04,0.33,0.22, 0.68,0.14,0.1],
@@ -1051,12 +1444,16 @@ export function createCastle(side) {
       [0xff829b,s*1.19,-0.27,1.5, 0.34,0.27,0.32],
     ]),
   ]);
+  balcony.add(voxelProp([
+    [0xffffff,0,1.42,0.7, 3.9,0.34,1.85],
+    [0xd4d4d4,0,1.23,1.52, 3.94,0.15,0.26],
+  ], roofWoolMat));
   balcony.position.z = d * 0.39;
   keepMid.add(balcony);
   const fur = side === 0 ? 0xffaa49 : 0xfff0d6;
   const cat = voxelProp([
     [fur,0,0.39,0, 0.76,0.76,0.64], [0xfff6de,0,0.34,0.32, 0.45,0.62,0.08],
-    [fur,0,1,0, 1.05,0.75,0.8], [cloth,0,0.62,0, 0.83,0.17,0.79],
+    [fur,0,1,0, 1.05,0.75,0.8], [c.cloth,0,0.62,0, 0.83,0.17,0.79],
     [0xee7977,0,0.93,0.42, 0.16,0.11,0.12],
     ...[-1,1].flatMap(s => [[ink,s*0.26,1.09,0.41, 0.13,0.19,0.08],
       [side ? ink : fur,s*0.37,1.46,0, 0.3,0.29,0.45], [0xfff6de,s*0.26,0.1,0.38, 0.24,0.2,0.25]]),
@@ -1109,6 +1506,37 @@ export function createCastle(side) {
   const gateDoor = enableShadow(new THREE.Mesh(getBoxGeo(0.45, 3.55, 2.35), oakPlankMat));
   gateDoor.position.set(faceDir * (w * 0.5 + 0.2), 1.78, 0);
   structureRoot.add(gateDoor);
+
+  // Layered gate hardware leaves the passage clear when the gate is breached.
+  const gateFittings = voxelProp([
+    [0xfafafa, faceDir * 0.23, 1.53, 0, 0.11, 0.18, 2.2],
+    [0xd4d4d4, faceDir * 0.23, -1.5, 0, 0.11, 0.2, 2.2],
+    ...[-1, 1].flatMap(s => [
+      [0xa3a3a3, faceDir * 0.24, 0, s * 1.04, 0.13, 2.96, 0.16],
+      [0xfafafa, faceDir * 0.255, 0.66, s * 0.59, 0.12, 0.15, 0.79],
+      [0xfafafa, faceDir * 0.255, -0.68, s * 0.59, 0.12, 0.15, 0.79],
+      [0xffffff, faceDir * 0.3, 0, s * 0.21, 0.15, 0.32, 0.12],
+    ]),
+  ], trimMat);
+  gateDoor.add(gateFittings);
+  gateDoor.add(voxelProp([-1, 1].flatMap(s => [
+    ...[0.19, 0.49, 0.79].map(z => [0x554637, faceDir * 0.228, 0, s * z, 0.025, 3.04, 0.037]),
+    ...[0.66, -0.68].flatMap(y => [0.32, 0.62, 0.91].map(z => [
+      0xd6bf91, faceDir * 0.33, y, s * z, 0.11, 0.12, 0.12,
+    ])),
+  ])));
+
+  const gateCrestX = faceDir * (w * 0.5 + 0.75);
+  const archTrim = voxelProp([
+    [0x9ca3af, gateCrestX, 4.24, 0, 0.2, 0.28, 3.76],
+    [0xfafafa, gateCrestX, 4.6, 0, 0.2, 0.16, 2.55],
+    [0xcbd5e1, gateCrestX, 4.53, 0, 0.24, 1.16, 1.16],
+    ...[-1, 1].map(s => [0xfafafa, gateCrestX, 4.23, s * 1.57, 0.3, 0.4, 0.34]),
+  ], trimMat);
+  const gateCrest = new THREE.Mesh(getPlaneGeo(0.94, 0.94), bannerMat);
+  gateCrest.position.set(gateCrestX + faceDir * 0.13, 4.53, 0);
+  gateCrest.rotation.y = faceDir * Math.PI / 2;
+  gateArchTop.add(archTrim, gateCrest);
 
   // The battered gate reveals a dark passage and individual splintered planks.
   const gateBreach = new THREE.Group();
@@ -1182,17 +1610,30 @@ export function createCastle(side) {
   const commandFloor = enableShadow(new THREE.Mesh(getBoxGeo(2.85, 0.28, 3.0), stoneBrickSingleMat));
   commandFloor.position.y = -0.14;
   commandDeck.add(commandFloor, voxelProp([
-    [timber, faceDir * 1.31, 0.4, 0, 0.17, 0.72, 2.82],
-    [cloth, faceDir * 1.418, 0.35, 0, 0.085, 0.44, 1.52],
-    [piping, faceDir * 1.418, 0.64, 0, 0.10, 0.12, 1.59],
+    [0x9ca3af, faceDir * 1.31, 0.31, 0, 0.17, 0.54, 2.82],
+    [0xfafafa, faceDir * 1.37, 0.62, 0, 0.2, 0.1, 2.88],
     ...[-1, 1].flatMap(z => [
-      [timber, 0, 0.37, z * 1.38, 2.67, 0.17, 0.14],
-      [brass, faceDir * 1.21, 0.78, z * 1.38, 0.23, 0.18, 0.21],
-      [timber, faceDir * 1.21, 0.37, z * 1.38, 0.18, 0.73, 0.19],
-      [timber, -faceDir * 0.98, -0.91, z * 1.06, 0.98, 1.52, 0.27],
-      [timber, -faceDir * 0.44, -0.49, z * 1.06, 0.55, 0.53, 0.27],
+      [0xcbd5e1, 0, 0.37, z * 1.38, 2.67, 0.17, 0.14],
+      [0x94a3b8, faceDir * 1.21, 0.37, z * 1.38, 0.25, 0.73, 0.25],
+      [0x71717a, -faceDir * 0.98, -0.91, z * 1.06, 0.98, 1.52, 0.27],
+      [0x9ca3af, -faceDir * 0.44, -0.49, z * 1.06, 0.55, 0.53, 0.27],
     ]),
-  ]));
+  ], trimMat), voxelProp([-1, 1].map(z => [
+    0xffffff, faceDir * 1.21, 0.78, z * 1.38, 0.24, 0.2, 0.24,
+  ]), windowMat));
+  // Covered passage from the keep onto the command balcony.
+  commandDeck.add(voxelProp([
+    [0x9ca3af, -faceDir * 2.08, -0.14, 0, 2.2, 0.28, 2.9],
+    [0x9ca3af, -faceDir * 2.08, 2.15, -1.28, 2.2, 4.3, 0.34],
+    [0x9ca3af, -faceDir * 2.08, 2.15, 1.28, 2.2, 4.3, 0.34],
+    [0xcbd5e1, -faceDir * 2.08, 4.3, 0, 2.38, 0.35, 2.96],
+  ], stoneBrickSingleMat), voxelProp([
+    [0x16120e, -faceDir * 3.12, 2.15, 0, 0.16, 4.3, 2.24],
+  ], passageMat));
+  const deckStandard = new THREE.Mesh(getPlaneGeo(0.92, 0.92), bannerMat);
+  deckStandard.position.set(faceDir * 1.5, 0.22, 0);
+  deckStandard.rotation.y = faceDir * Math.PI / 2;
+  commandDeck.add(deckStandard);
   const commander = createCastleCommander(c, faceDir);
   commandDeck.add(commander.unit);
   poseCastleCommander(commander, faceDir, 0, Posture.Guard, false, 0);
@@ -1205,7 +1646,7 @@ export function createCastle(side) {
     [faceDir * (w * 0.5 + 0.48), 2.8, -1.95, 0.85],
     [faceDir * (w * 0.5 + 0.48), 2.8, 1.95, 0.85],
   ].forEach(([tx, ty, tz, sc]) => {
-    const t = createVoxelTorch(sc);
+    const t = createVoxelTorch(sc, torchOuterMat, torchInnerMat);
     t.torchGroup.position.set(tx, ty, tz);
     structureRoot.add(t.torchGroup);
     braziers.push({ group: t.torchGroup, outerFlame: t.outerFlame, innerFlame: t.innerFlame });
@@ -1228,24 +1669,33 @@ export function createCastle(side) {
     const tGroup = new THREE.Group();
     tGroup.position.set(tx, 0, tz);
 
-    const lowerShaft = enableShadow(new THREE.Mesh(getBoxGeo(tw, splitH, tw), stoneBrickMat));
+    const lowerShaft = enableShadow(new THREE.Mesh(getCastleBrickGeo(tw, splitH, tw), stoneBrickMat));
     lowerShaft.position.y = splitH * 0.5;
-    tGroup.add(lowerShaft);
+    const [lowerDetail, upperDetail] = towerStoneRelief(
+      tw, th, splitH, Math.sign(tx), Math.sign(tz), stoneBrickSingleMat,
+    );
+    tGroup.add(lowerShaft, lowerDetail);
 
     const upperGroup = new THREE.Group();
     const upperH = th - splitH;
-    const upperShaft = enableShadow(new THREE.Mesh(getBoxGeo(tw, upperH + 0.04, tw), stoneBrickMat));
+    const upperShaft = enableShadow(new THREE.Mesh(getCastleBrickGeo(tw, upperH + 0.04, tw, splitH), stoneBrickMat));
     upperShaft.position.y = splitH + upperH * 0.5;
     const win = new THREE.Mesh(getBoxGeo(0.24, 1.0, 0.65), windowMat);
     win.position.set(faceDir * (tw * 0.5 + 0.02), th * 0.65, 0);
-    upperGroup.add(upperShaft, win);
+    upperGroup.add(upperShaft, upperDetail, win);
     const slit = voxelProp([
-      [ink,0,0,0, 1.22,2.44,0.17], [0xffc260,0,0,0.1, 0.78,2,0.12],
+      [ink,0,0,0, 1.22,2.44,0.17], [ink,0,1.2,0, 0.82,0.36,0.17],
       [timber,0,0,0.18, 0.13,2.1,0.1], [timber,0,0.32,0.18, 0.9,0.15,0.1],
       [ink,0,1.31,0, 0.76,0.33,0.18], [brass,0,1.34,0.13, 0.42,0.29,0.16],
-      [0x646274,0,-1.31,0, 1.72,0.28,0.6], [cloth,0,-1.9,0, tw+0.12,0.5,0.18],
-      [piping,0,-2.2,0, tw+0.14,0.13,0.21],
+      [0x646274,0,-1.31,0, 1.72,0.28,0.6],
+      [0x858599,0,-1.48,0.13, 1.38,0.12,0.55],
     ]);
+    const slitLight = new THREE.Mesh(getBoxGeo(0.78, 2, 0.12), windowMat);
+    slitLight.position.z = 0.1;
+    slit.add(slitLight, voxelProp([
+      [0xb3b3b3,0,-1.9,0, tw+0.12,0.5,0.18],
+      [0xfafafa,0,-2.2,0, tw+0.14,0.13,0.21],
+    ], trimMat));
     slit.position.set(0,th*0.79,Math.sign(tz)*tw/2);
     slit.rotation.y = tz < 0 ? Math.PI : 0;
     upperGroup.add(slit);
@@ -1287,7 +1737,7 @@ export function createCastle(side) {
 
   // Modular central voxel citadel keep + stepped wool roof + flagpole
   const citadel = new THREE.Group();
-  const citadelBody = enableShadow(new THREE.Mesh(getBoxGeo(3.8, 4.6, 4.0), stoneBrickMat));
+  const citadelBody = enableShadow(new THREE.Mesh(getCastleBrickGeo(3.8, 4.6, 4.0), stoneBrickMat));
   citadelBody.position.set(-faceDir * 0.8, keepH + 2.2, 0);
   citadel.add(citadelBody);
 
@@ -1308,7 +1758,7 @@ export function createCastle(side) {
 
   const bannerGeo = new THREE.BoxGeometry(3.8, 1.6, 0.14, 4, 1, 1);
   bannerGeo.translate(1.9 * faceDir, 0, 0);
-  const banner = new THREE.Mesh(bannerGeo, bannerMat);
+  const banner = new THREE.Mesh(bannerGeo, topFlagMat);
   banner.position.set(-faceDir * 0.8, keepH + 12.1, 0);
   banner.castShadow = true;
   flagpoleGroup.add(banner);
@@ -1429,7 +1879,23 @@ export function createCastle(side) {
     h,
     d,
     keepH,
+    dims: { w, d, h, keepH, faceDir },
+    themeMaterials: {
+      stone: [stoneBrickMat, stoneBrickSingleMat],
+      darkStone: [cobbleMat, cobbleSingleMat, crackedMat],
+      roof: roofWoolMat,
+      trim: trimMat,
+      wood: [oakPlankMat, oakLogMat],
+      iron: ironMat,
+      windowGlow: windowMat,
+      torchGlow: torchOuterMat,
+      torchCore: torchInnerMat,
+    },
     banner,
+    bannerMat,
+    topFlagMat,
+    roofWoolMat,
+    trimMat,
     bannerGeo,
     bannerBasePos: Float32Array.from(bannerGeo.attributes.position.array),
     frontFlags,
@@ -1471,6 +1937,67 @@ export function createCastle(side) {
     shakeIntensity: 0,
     collapseProgress: 0,
     stageTriggered: CASTLE_STAGE_THRESHOLDS.map(() => false),
+    _hideDefaultRoofs: false,
+    _hideDefaultCitadel: false,
+    _hideCornerTowers: false,
+    _hideCrenels: false,
+    citadelVisibleByStage: true,
+    citadelBodyVisibleByStage: true,
+    citadelRoofVisibleByStage: true,
+    setCastleStructureConfig(cfg = {}) {
+      const c = cfg && typeof cfg === 'object' ? cfg : {};
+      const hideRoofs = !!c.hideDefaultRoofs;
+      const hideCitadel = !!c.hideDefaultCitadel;
+      const hideTowers = c.hideCornerTowers || false; // false | 'all' | 'front' | 'rear'
+      const hideCrenels = !!c.hideCrenels;
+      const ts = c.towerScale;
+      const sx = typeof ts === 'number' ? ts : (ts?.x ?? 1);
+      const sy = typeof ts === 'number' ? ts : (ts?.y ?? 1);
+      const sz = typeof ts === 'number' ? ts : (ts?.z ?? 1);
+
+      this._hideDefaultRoofs = hideRoofs;
+      this._hideDefaultCitadel = hideCitadel;
+      this._hideCornerTowers = hideTowers;
+      this._hideCrenels = hideCrenels;
+
+      for (let i = 0; i < this.towers.length; i++) {
+        const t = this.towers[i];
+        if (!t) continue;
+        const isFront = i === 0 || i === 1;
+        const isRear = i === 2 || i === 3;
+        const hiddenByCfg =
+          hideTowers === 'all' ||
+          (hideTowers === 'front' && isFront) ||
+          (hideTowers === 'rear' && isRear);
+        if (t.group) {
+          t.group.visible = !hiddenByCfg;
+          t.group.scale.set(sx, sy, sz);
+        }
+        const stageVis = t.roofVisibleByStage ?? true;
+        if (t.roofGroup) t.roofGroup.visible = !hideRoofs && stageVis;
+        if (t.roof) t.roof.visible = !hideRoofs && stageVis;
+      }
+
+      for (const cr of this.frontCrenels) {
+        if (cr) cr.visible = !hideCrenels && (cr.userData.stageVisible ?? true);
+      }
+      for (const cr of this.backCrenels) {
+        if (cr) cr.visible = !hideCrenels && (cr.userData.stageVisible ?? true);
+      }
+
+      const citVis = !hideCitadel && (this.citadelVisibleByStage ?? true);
+      if (this.citadel) this.citadel.visible = citVis;
+      if (this.citadelBody) this.citadelBody.visible = citVis && (this.citadelBodyVisibleByStage ?? true);
+      if (this.citadelRoof) this.citadelRoof.visible = citVis && (this.citadelRoofVisibleByStage ?? true);
+    },
+    setDefaultRoofVisibility(showRoofs = true, showCitadel = true) {
+      this.setCastleStructureConfig({
+        hideDefaultRoofs: !showRoofs,
+        hideDefaultCitadel: !showCitadel,
+        hideCornerTowers: this._hideCornerTowers,
+        hideCrenels: this._hideCrenels,
+      });
+    },
   };
 }
 
@@ -1534,16 +2061,22 @@ export function updateCastle(castleObj, hp, time, wind = 0, dt = 0.016, maxHp = 
     gateArchTop.visible = true;
     gateDoor.visible = true;
     portcullisGroup.visible = true;
-    citadelBody.visible = true;
-    citadelRoof.visible = true;
+    citadelBody.visible = !castleObj._hideDefaultCitadel;
+    citadelRoof.visible = !castleObj._hideDefaultCitadel;
+    if (citadel) citadel.visible = !castleObj._hideDefaultCitadel;
+    castleObj.citadelVisibleByStage = true;
+    castleObj.citadelBodyVisibleByStage = true;
+    castleObj.citadelRoofVisibleByStage = true;
     flagpoleGroup.visible = true;
     ruinCore.visible = false;
 
     frontCrenels.forEach((c) => {
-      c.visible = true;
+      c.userData.stageVisible = true;
+      c.visible = !castleObj._hideCrenels;
     });
     backCrenels.forEach((c) => {
-      c.visible = true;
+      c.userData.stageVisible = true;
+      c.visible = !castleObj._hideCrenels;
     });
     frontFlagGroups.forEach((fg) => {
       fg.visible = true;
@@ -1557,7 +2090,9 @@ export function updateCastle(castleObj, hp, time, wind = 0, dt = 0.016, maxHp = 
       t.lowerShaft.visible = true;
       t.upperGroup.visible = true;
       t.collarGroup.visible = true;
-      t.roofGroup.visible = true;
+      t.roofVisibleByStage = true;
+      t.roofGroup.visible = !castleObj._hideDefaultRoofs;
+      if (t.roof) t.roof.visible = !castleObj._hideDefaultRoofs;
     });
     for (let i = 0; i < stageTriggered.length; i++) {
       stageTriggered[i] = ratio <= CASTLE_STAGE_THRESHOLDS[i];
@@ -1682,16 +2217,25 @@ export function updateCastle(castleObj, hp, time, wind = 0, dt = 0.016, maxHp = 
   }
 
   // Apply deterministic structural visibility for current HP ratio
-  frontCrenels[0].visible = ratio > 0.85;
-  frontCrenels[4].visible = ratio > 0.85;
+  frontCrenels[0].userData.stageVisible = ratio > 0.85;
+  frontCrenels[4].userData.stageVisible = ratio > 0.85;
+  frontCrenels[0].visible = !castleObj._hideCrenels && ratio > 0.85;
+  frontCrenels[4].visible = !castleObj._hideCrenels && ratio > 0.85;
   braziers[0].group.visible = ratio > 0.85;
 
-  frontCrenels[2].visible = ratio > 0.7;
-  towers[0].roofGroup.visible = ratio > 0.7;
-  towers[1].roofGroup.visible = ratio > 0.7;
+  frontCrenels[2].userData.stageVisible = ratio > 0.7;
+  frontCrenels[2].visible = !castleObj._hideCrenels && ratio > 0.7;
+  towers[0].roofVisibleByStage = ratio > 0.7;
+  towers[1].roofVisibleByStage = ratio > 0.7;
+  towers[0].roofGroup.visible = !castleObj._hideDefaultRoofs && towers[0].roofVisibleByStage;
+  towers[1].roofGroup.visible = !castleObj._hideDefaultRoofs && towers[1].roofVisibleByStage;
+  if (towers[0].roof) towers[0].roof.visible = towers[0].roofGroup.visible;
+  if (towers[1].roof) towers[1].roof.visible = towers[1].roofGroup.visible;
 
-  frontCrenels[1].visible = ratio > 0.55;
-  frontCrenels[3].visible = ratio > 0.55;
+  frontCrenels[1].userData.stageVisible = ratio > 0.55;
+  frontCrenels[3].userData.stageVisible = ratio > 0.55;
+  frontCrenels[1].visible = !castleObj._hideCrenels && ratio > 0.55;
+  frontCrenels[3].visible = !castleObj._hideCrenels && ratio > 0.55;
   braziers[1].group.visible = ratio > 0.55;
   gateArchTop.visible = ratio > 0.55;
   portcullisGroup.visible = ratio > 0.55;
@@ -1700,30 +2244,37 @@ export function updateCastle(castleObj, hp, time, wind = 0, dt = 0.016, maxHp = 
 
   keepUpper.visible = ratio > 0.4;
   castleObj.commandDeck.visible = keepUpper.visible;
-  if (castleObj.commandDeck.visible) {
+  if (castleObj.commandDeck.visible && castleObj.commander.unit.visible) {
     poseCastleCommander(castleObj.commander, faceDir, battleTime, posture, rallying, wind);
   }
   towers[0].collarGroup.visible = ratio > 0.4;
   towers[1].collarGroup.visible = ratio > 0.4;
   towers[0].upperGroup.visible = ratio > 0.4;
   towers[1].upperGroup.visible = ratio > 0.4;
-  towers[2].roofGroup.visible = ratio > 0.4;
-  towers[3].roofGroup.visible = ratio > 0.4;
+  towers[2].roofVisibleByStage = ratio > 0.4;
+  towers[3].roofVisibleByStage = ratio > 0.4;
+  towers[2].roofGroup.visible = !castleObj._hideDefaultRoofs && towers[2].roofVisibleByStage;
+  towers[3].roofGroup.visible = !castleObj._hideDefaultRoofs && towers[3].roofVisibleByStage;
+  if (towers[2].roof) towers[2].roof.visible = towers[2].roofGroup.visible;
+  if (towers[3].roof) towers[3].roof.visible = towers[3].roofGroup.visible;
   ruinCore.visible = ratio <= 0.4;
 
-  citadelRoof.visible = ratio > 0.25;
+  castleObj.citadelRoofVisibleByStage = ratio > 0.25;
+  citadelRoof.visible = !castleObj._hideDefaultCitadel && castleObj.citadelRoofVisibleByStage;
   flagpoleGroup.visible = ratio > 0.25;
   gateDoor.visible = ratio > 0.55;
   gateBreach.visible = ratio <= 0.55 && hp > 0;
   braziers[2].group.visible = ratio > 0.25;
   braziers[3].group.visible = ratio > 0.25;
   backCrenels.forEach((c) => {
-    c.visible = ratio > 0.25;
+    c.userData.stageVisible = ratio > 0.25;
+    c.visible = !castleObj._hideCrenels && ratio > 0.25;
   });
   towers[2].collarGroup.visible = ratio > 0.25;
   towers[3].collarGroup.visible = ratio > 0.25;
 
-  citadelBody.visible = ratio > 0.1;
+  castleObj.citadelBodyVisibleByStage = ratio > 0.1;
+  citadelBody.visible = !castleObj._hideDefaultCitadel && castleObj.citadelBodyVisibleByStage;
   keepMid.visible = ratio > 0.1;
   belt.visible = ratio > 0.1;
   towers[2].upperGroup.visible = ratio > 0.1;
@@ -1988,10 +2539,10 @@ function addWingWeb(parent, material, sign, chord, span, leadingX, height, steps
 
 const TROT_OFFSETS = [0, Math.PI, Math.PI, 0];
 const GALLOP_OFFSETS = [0, 0.75, 2.8, 3.55];
-const DRAGON_BREATH_BLOCKS = 12;
+const DRAGON_BREATH_BLOCKS = 32;
 const breathTransform = new THREE.Object3D();
 const breathTarget = new THREE.Vector3();
-const breathPalette = [0xfff3bd, 0xf5a4fb, 0xd946ef, 0x9333ea].map((color) => new THREE.Color(color));
+const breathPalette = [0xfff3d2, 0xf9b0ff, 0xd85bfa, 0x852fcd].map((color) => new THREE.Color(color));
 const forwardAxis = new THREE.Vector3(1, 0, 0);
 
 function smoothStep(value) {
@@ -2033,12 +2584,12 @@ export function createUnit(side, role, isTroll = false) {
 
   // Shared materials; hurt/heal flash swaps flashable meshes to shared flash materials
   const primaryMat = voxelMat(c.primary, { tex: c.woolTex, roughness: 0.92 });
-  const secondaryMat = voxelMat(c.secondary, { roughness: 0.92 });
+  const secondaryMat = registerSideColorMat(side, voxelMat(c.secondary, { roughness: 0.92 }), 'secondary');
   const armorMat = voxelMat(c.accent, { tex: c.armorTex, roughness: 0.46, metalness: 0.26 });
   const ironMat = voxelMat(PALETTE.iron, { tex: 'ironBlock', roughness: 0.42, metalness: 0.38 });
   const goldMat = voxelMat(PALETTE.gold, { roughness: 0.35, metalness: 0.36 });
   const crestMat = voxelMat(c.cloth, { tex: c.bannerTex, roughness: 0.9 });
-  const trimMat = voxelMat(side === 0 ? 0xb2eeff : 0xffcb56);
+  const trimMat = registerSideColorMat(side, voxelMat(side === 0 ? 0xb2eeff : 0xffcb56), 'trim');
   const oakMat = voxelMat(PALETTE.oakPlank, { tex: 'oakPlanks', roughness: 0.92 });
   const darkWoodMat = voxelMat(PALETTE.oakLog, { tex: 'oakLog', roughness: 0.94 });
   const leatherMat = voxelMat(PALETTE.leather, { roughness: 0.95 });
@@ -2073,6 +2624,31 @@ export function createUnit(side, role, isTroll = false) {
   group.add(shadowDisc);
   parts.shadowDisc = shadowDisc;
   parts.shadowSize = shadowSize;
+
+  // Subtle fixed left-blue / right-red voxel foot ring so mirror matches stay readable
+  const teamRingMat = getBasicMat(`unit_team_ring_${side}`, {
+    color: side === 0 ? 0x38bdf8 : 0xf43f5e,
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false,
+  });
+  const ringSpan = shadowSize * 0.72;
+  const ringHalf = ringSpan * 0.5;
+  const ringThick = Math.max(0.06, shadowSize * 0.045);
+  const teamRing = new THREE.Group();
+  teamRing.position.y = 0.035;
+  const rN = new THREE.Mesh(getBoxGeo(ringSpan, 0.03, ringThick), teamRingMat);
+  rN.position.z = ringHalf;
+  const rS = rN.clone();
+  rS.position.z = -ringHalf;
+  const rE = new THREE.Mesh(getBoxGeo(ringThick, 0.03, Math.max(0.05, ringSpan - ringThick)), teamRingMat);
+  rE.position.x = ringHalf;
+  const rW = rE.clone();
+  rW.position.x = -ringHalf;
+  teamRing.add(rN, rS, rE, rW);
+  if (role === Role.DragonRider) teamRing.visible = false;
+  group.add(teamRing);
+  parts.teamRing = teamRing;
 
   // Voxel arcane protective ward cage (strictly cubic, zero spheres/toruses)
   const bubbleSize = isTroll ? 5.8 : role === Role.DragonRider ? 4.4 : role === Role.Cavalry ? 2.9 : 2.1;
@@ -2164,12 +2740,16 @@ export function createUnit(side, role, isTroll = false) {
   parts.burnFlame = burnFlame;
 
   const iceBlock = new THREE.Group();
-  const iceMat = voxelMat(0x7dd3fc, { transparent: true, opacity: 0.28, emissive: 0x0ea5e9, emissiveIntensity: 0.35, depthWrite: false });
+  const iceMat = voxelMat(0x9de9ff, { transparent: true, opacity: 0.42, emissive: 0x0ea5e9, emissiveIntensity: 0.65, depthWrite: false });
   addVoxelDetails(iceBlock, iceMat, [
     [1.26, 1.75, 1.19, 0, 0.99, 0, 0, 0.16],
     [0.42, 1.62, 0.43, 0.51, 0.78, 0.46, 0.15, 0.25, 0.1],
     [0.40, 1.38, 0.45, -0.54, 0.75, -0.40, -0.18, -0.32],
     [0.48, 0.38, 0.53, 0.30, 1.94, -0.18, 0, 0.24],
+  ]);
+  addVoxelDetails(iceBlock, getBasicMat('ice_crystal_edges', { color: 0xe0f2fe }), [
+    [0.14, 1.28, 0.14, -0.7, 0.76, 0.58, 0, 0, -0.2],
+    [0.15, 1.08, 0.15, 0.71, 0.65, -0.5, 0, 0, 0.24],
   ]);
   iceBlock.scale.set(isTroll ? 2.3 : role === Role.Cavalry ? 1.65 : 1, isTroll ? 2.85 : role === Role.Cavalry ? 1.5 : 1, isTroll ? 2.3 : 1);
   if (role === Role.DragonRider) iceBlock.position.y = -0.9;
@@ -2181,26 +2761,35 @@ export function createUnit(side, role, isTroll = false) {
   const poisonBubbles = new THREE.Group();
   const poisonMatA = getBasicMat('poison_a_mat', { color: 0x4ade80, transparent: true, opacity: 0.9 });
   const poisonMatB = getBasicMat('poison_b_mat', { color: 0xa3e635, transparent: true, opacity: 0.9 });
-  for (let i = 0; i < 3; i++) {
-    const b = new THREE.Mesh(getBoxGeo(0.24, 0.24, 0.24), i % 2 === 0 ? poisonMatA : poisonMatB);
+  for (let i = 0; i < 4; i++) {
+    const b = new THREE.Mesh(getBoxGeo(0.34, 0.34, 0.34), i % 2 === 0 ? poisonMatA : poisonMatB);
     poisonBubbles.add(b);
   }
   poisonBubbles.visible = false;
   group.add(poisonBubbles);
   parts.poisonBubbles = poisonBubbles;
 
-  // Earthy stone shackles around feet for Slow status
+  // Frost carried on the feet after thawing.
   const slowShackles = new THREE.Group();
-  const shackleMat = voxelMat(0x92400e, { roughness: 0.95 });
-  const shackleTopMat = voxelMat(0xb45309, { roughness: 0.92 });
-  const shL = new THREE.Mesh(getBoxGeo(0.55, 0.28, 0.55), shackleMat);
+  const shackleMat = getBasicMat('frost_shackles', { color: 0x7dd3fc });
+  const shackleTopMat = getBasicMat('frost_shackles_light', { color: 0xe0f2fe });
+  const shL = new THREE.Mesh(getBoxGeo(0.67, 0.36, 0.67), shackleMat);
   shL.position.set(0, 0.16, 0.22);
-  const shR = new THREE.Mesh(getBoxGeo(0.55, 0.28, 0.55), shackleTopMat);
+  const shR = new THREE.Mesh(getBoxGeo(0.67, 0.36, 0.67), shackleTopMat);
   shR.position.set(0, 0.16, -0.22);
   slowShackles.add(shL, shR);
   slowShackles.visible = false;
   group.add(slowShackles);
   parts.slowShackles = slowShackles;
+
+  const earthDebris = new THREE.Group();
+  for (let i = 0; i < 3; i++) {
+    const material = getBasicMat(i % 2 === 0 ? 'earth_debris_light' : 'earth_debris_dark', { color: i % 2 === 0 ? 0xfbbf24 : 0xb45309 });
+    earthDebris.add(new THREE.Mesh(getBoxGeo(0.31, 0.31, 0.31), material));
+  }
+  earthDebris.visible = false;
+  group.add(earthDebris);
+  parts.earthDebris = earthDebris;
 
   // Orbiting fiery-gold cubes for Fire Magic +攻击 buff
   const atkAura = new THREE.Group();
@@ -2789,6 +3378,96 @@ export function createUnit(side, role, isTroll = false) {
     parts.shieldBossMat = shieldBossMat;
     parts.weaponPivot = weaponPivot;
     parts.helmet = helmet;
+  } else if (role === Role.Infantry) {
+    // MINECRAFT LIGHT INFANTRY: Agile skirmisher, no tower shield, spear/halberd + crested steel cap
+    const tunicMat = voxelMat(c.primary, { tex: c.clothTex, roughness: 0.88 });
+    const lightPlateMat = voxelMat(c.accent, { tex: c.armorTex, roughness: 0.5, metalness: 0.3 });
+    feedbackMats.add(tunicMat);
+    feedbackMats.add(lightPlateMat);
+
+    const { legL, legR } = addSteveLegs(leatherMat, bootsMat);
+
+    // Lighter brigandine torso + leather belt + short sash
+    const torso = enableShadow(new THREE.Mesh(getBoxGeo(0.38, 0.78, 0.66), tunicMat));
+    torso.position.y = 1.18;
+    const vest = enableShadow(new THREE.Mesh(getBoxGeo(0.42, 0.48, 0.7), lightPlateMat));
+    vest.position.y = 1.3;
+    const belt = new THREE.Mesh(getBoxGeo(0.46, 0.12, 0.74), leatherMat);
+    belt.position.y = 0.86;
+    const buckle = new THREE.Mesh(getBoxGeo(0.08, 0.14, 0.16), goldMat);
+    buckle.position.set(0.23, 0.86, 0);
+    const sash = enableShadow(new THREE.Mesh(getBoxGeo(0.08, 0.34, 0.24), primaryMat));
+    sash.position.set(0.22, 0.64, 0);
+    bodyRoot.add(torso, vest, belt, buckle, sash);
+
+    // Light shoulder guard on lead side only for unmistakable agile silhouette
+    const pauldron = enableShadow(new THREE.Mesh(getBoxGeo(0.34, 0.22, 0.28), ironMat));
+    pauldron.position.set(0, 1.54, -0.44);
+    const pauldronTrim = new THREE.Mesh(getBoxGeo(0.36, 0.06, 0.3), goldMat);
+    pauldronTrim.position.set(0, 1.44, -0.44);
+    bodyRoot.add(pauldron, pauldronTrim);
+
+    // Open-face steel cap with crisp team plume crest
+    const head = createMinecraftHead(c.faceTex, c.hair, 0.54);
+    head.position.y = 1.9;
+    const cap = enableShadow(new THREE.Mesh(getBoxGeo(0.62, 0.24, 0.62), ironMat));
+    cap.position.set(0, 0.24, 0);
+    const capRim = new THREE.Mesh(getBoxGeo(0.66, 0.06, 0.66), goldMat);
+    capRim.position.set(0, 0.12, 0);
+    const plume = enableShadow(new THREE.Mesh(getBoxGeo(0.42, 0.24, 0.12), primaryMat));
+    plume.position.set(-0.08, 0.44, 0);
+    const plumeTail = new THREE.Mesh(getBoxGeo(0.22, 0.18, 0.1), trimMat);
+    plumeTail.position.set(-0.32, 0.36, 0);
+    head.add(cap, capRim, plume, plumeTail);
+    bodyRoot.add(head);
+
+    // Agile free left arm (no heavy shield)
+    const armL = new THREE.Group();
+    armL.position.set(0, 1.52, 0.46);
+    const sleeveL = enableShadow(new THREE.Mesh(getBoxGeo(0.22, 0.36, 0.22), tunicMat));
+    sleeveL.position.y = -0.18;
+    const handL = enableShadow(new THREE.Mesh(getBoxGeo(0.2, 0.32, 0.2), skinMat));
+    handL.position.y = -0.5;
+    const bracerL = new THREE.Mesh(getBoxGeo(0.24, 0.18, 0.24), leatherMat);
+    bracerL.position.y = -0.44;
+    armL.add(sleeveL, handL, bracerL);
+    bodyRoot.add(armL);
+
+    // Right arm carrying long Spear / Halberd with small pennant
+    const weaponPivot = new THREE.Group();
+    weaponPivot.position.set(0, 1.52, -0.46);
+    const sleeveR = enableShadow(new THREE.Mesh(getBoxGeo(0.22, 0.36, 0.22), tunicMat));
+    sleeveR.position.y = -0.18;
+    const handR = enableShadow(new THREE.Mesh(getBoxGeo(0.2, 0.32, 0.2), skinMat));
+    handR.position.y = -0.5;
+    const bracerR = new THREE.Mesh(getBoxGeo(0.24, 0.18, 0.24), leatherMat);
+    bracerR.position.y = -0.44;
+
+    const spearGroup = new THREE.Group();
+    spearGroup.position.set(0.18, -0.58, 0);
+    spearGroup.rotation.z = -1.15;
+    const shaft = enableShadow(new THREE.Mesh(getBoxGeo(0.1, 2.3, 0.1), darkWoodMat));
+    shaft.position.y = 0.55;
+    const ferrule = new THREE.Mesh(getBoxGeo(0.13, 0.14, 0.13), goldMat);
+    ferrule.position.y = 1.62;
+    const blade = enableShadow(new THREE.Mesh(getBoxGeo(0.22, 0.56, 0.08), ironMat));
+    blade.position.y = 1.94;
+    const bladeTip = new THREE.Mesh(getBoxGeo(0.14, 0.22, 0.07), armorMat);
+    bladeTip.position.y = 2.26;
+    const halberdWing = new THREE.Mesh(getBoxGeo(0.28, 0.22, 0.07), ironMat);
+    halberdWing.position.set(0.16, 1.84, 0);
+    const pennant = new THREE.Mesh(getBoxGeo(0.32, 0.18, 0.05), primaryMat);
+    pennant.position.set(0.18, 1.44, 0);
+    spearGroup.add(shaft, ferrule, blade, bladeTip, halberdWing, pennant);
+    weaponPivot.add(sleeveR, handR, bracerR, spearGroup);
+    bodyRoot.add(weaponPivot);
+
+    parts.legL = legL;
+    parts.legR = legR;
+    parts.armL = armL;
+    parts.weaponPivot = weaponPivot;
+    parts.head = head;
+    parts.pennant = pennant;
   } else if (role === Role.Bow) {
     // MINECRAFT ARCHER: Leather/team tunic, voxel hood, back quiver, pixel recurve bow
     const { legL, legR } = addSteveLegs(leatherMat, bootsMat);
@@ -2799,7 +3478,7 @@ export function createUnit(side, role, isTroll = false) {
     strap.position.set(0, 1.2, 0);
     strap.rotation.x = 0.55;
     bodyRoot.add(torso, strap);
-    const archerTrimMat = voxelMat(c.trim, { roughness: 0.85 });
+    const archerTrimMat = registerSideColorMat(side, voxelMat(c.trim, { roughness: 0.85 }), 'trim');
     addVoxelDetails(bodyRoot, leatherMat, [
       [0.45, 0.13, 0.74, 0, 0.84, 0],
       [0.47, 0.22, 0.22, 0, 1.51, 0.35],
@@ -2842,7 +3521,7 @@ export function createUnit(side, role, isTroll = false) {
     quiver.rotation.z = 0.32;
     const qFletch1 = new THREE.Mesh(getBoxGeo(0.14, 0.18, 0.14), voxelMat(0xf8fafc));
     qFletch1.position.set(-0.46, 1.66, -0.1);
-    const qFletch2 = new THREE.Mesh(getBoxGeo(0.14, 0.18, 0.14), voxelMat(c.accent));
+    const qFletch2 = new THREE.Mesh(getBoxGeo(0.14, 0.18, 0.14), registerSideColorMat(side, voxelMat(c.accent), 'accent'));
     qFletch2.position.set(-0.4, 1.72, -0.2);
     bodyRoot.add(quiver, qFletch1, qFletch2);
     addVoxelDetails(bodyRoot, darkWoodMat, [[0.32, 0.12, 0.35, -0.43, 1.6, -0.14, 0, 0, 0.32], [0.29, 0.08, 0.31, -0.32, 1.11, -0.14, 0, 0, 0.32]]);
@@ -3349,6 +4028,125 @@ export function createUnit(side, role, isTroll = false) {
     parts.skirtGroup = skirtGroup;
     parts.head = head;
     parts.motes = motes;
+  } else if (role === Role.Priest) {
+    // MINECRAFT HOLY PRIEST: Bright ivory/white & gold robe, radiant halo, golden holy staff
+    const ivoryMat = voxelMat(0xf8fafc, { roughness: 0.86 });
+    const whiteTrimMat = voxelMat(0xfef9c3, { roughness: 0.72, metalness: 0.15 });
+    const holyGoldMat = voxelMat(0xfde047, {
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+      metalness: 0.65,
+    });
+    const holyCrystalMat = voxelMat(0xfef9c3, {
+      emissive: 0xfde047,
+      emissiveIntensity: 1.9,
+      roughness: 0.15,
+      unique: true,
+    });
+    const haloMat = getBasicMat('priest_halo_mat', {
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    feedbackMats.add(ivoryMat);
+
+    // Legs tucked neatly under flared ivory robe
+    const { legL, legR } = addSteveLegs(ivoryMat, goldMat);
+
+    // Flared white/gold clerical robe skirt
+    const skirtGroup = new THREE.Group();
+    const skirtCore = enableShadow(new THREE.Mesh(getBoxGeo(0.56, 0.78, 0.72), ivoryMat));
+    skirtCore.position.y = 0.44;
+    const skirtHem = new THREE.Mesh(getBoxGeo(0.6, 0.09, 0.76), goldMat);
+    skirtHem.position.y = 0.09;
+    const stoleFront = new THREE.Mesh(getBoxGeo(0.06, 0.72, 0.2), primaryMat);
+    stoleFront.position.set(0.28, 0.46, 0);
+    const stoleTrim = new THREE.Mesh(getBoxGeo(0.07, 0.08, 0.22), goldMat);
+    stoleTrim.position.set(0.28, 0.12, 0);
+    skirtGroup.add(skirtCore, skirtHem, stoleFront, stoleTrim);
+    bodyRoot.add(skirtGroup);
+
+    // Ivory torso + gold shoulder mantle + team stole
+    const torso = enableShadow(new THREE.Mesh(getBoxGeo(0.42, 0.82, 0.68), ivoryMat));
+    torso.position.y = 1.22;
+    const chestStole = new THREE.Mesh(getBoxGeo(0.46, 0.76, 0.2), primaryMat);
+    chestStole.position.y = 1.22;
+    const belt = new THREE.Mesh(getBoxGeo(0.48, 0.12, 0.74), goldMat);
+    belt.position.y = 0.88;
+    const mantle = enableShadow(new THREE.Mesh(getBoxGeo(0.54, 0.2, 0.86), whiteTrimMat));
+    mantle.position.y = 1.56;
+    const mantleTrim = new THREE.Mesh(getBoxGeo(0.58, 0.06, 0.9), goldMat);
+    mantleTrim.position.y = 1.46;
+    bodyRoot.add(torso, chestStole, belt, mantle, mantleTrim);
+
+    // Head with soft white hood/veil & radiant floating gold halo behind it
+    const head = createMinecraftHead(c.faceTex, c.hair, 0.54);
+    head.position.y = 1.92;
+    const veil = enableShadow(new THREE.Mesh(getBoxGeo(0.58, 0.34, 0.6), ivoryMat));
+    veil.position.set(-0.04, 0.18, 0);
+    const circlet = new THREE.Mesh(getBoxGeo(0.62, 0.07, 0.62), goldMat);
+    circlet.position.set(0, 0.18, 0);
+    head.add(veil, circlet);
+    bodyRoot.add(head);
+
+    const haloGroup = new THREE.Group();
+    haloGroup.position.set(-0.26, 2.08, 0);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI * 2) / 8;
+      const seg = new THREE.Mesh(getBoxGeo(0.06, 0.12, 0.12), haloMat);
+      seg.position.set(0, Math.sin(ang) * 0.42, Math.cos(ang) * 0.42);
+      haloGroup.add(seg);
+    }
+    bodyRoot.add(haloGroup);
+
+    // Arms with wide ivory sleeves
+    function createPriestArm(zPos) {
+      const arm = new THREE.Group();
+      arm.position.set(0, 1.52, zPos);
+      const upper = enableShadow(new THREE.Mesh(getBoxGeo(0.26, 0.38, 0.26), ivoryMat));
+      upper.position.y = -0.19;
+      const cuff = enableShadow(new THREE.Mesh(getBoxGeo(0.32, 0.24, 0.32), whiteTrimMat));
+      cuff.position.y = -0.46;
+      const cuffTrim = new THREE.Mesh(getBoxGeo(0.34, 0.06, 0.34), goldMat);
+      cuffTrim.position.y = -0.58;
+      const hand = enableShadow(new THREE.Mesh(getBoxGeo(0.2, 0.2, 0.2), skinMat));
+      hand.position.y = -0.68;
+      arm.add(upper, cuff, cuffTrim, hand);
+      return arm;
+    }
+    const armL = createPriestArm(0.46);
+    const armR = createPriestArm(-0.46);
+    bodyRoot.add(armL, armR);
+
+    // Golden Holy Staff with radiant cross/sunburst crystal
+    const staffPivot = new THREE.Group();
+    staffPivot.position.set(0.36, 1.16, -0.48);
+    const staffShaft = enableShadow(new THREE.Mesh(getBoxGeo(0.11, 2.0, 0.11), ivoryMat));
+    staffShaft.position.y = 0.25;
+    const staffBandTop = new THREE.Mesh(getBoxGeo(0.15, 0.12, 0.15), holyGoldMat);
+    staffBandTop.position.y = 1.24;
+    const crossV = new THREE.Mesh(getBoxGeo(0.1, 0.62, 0.1), holyGoldMat);
+    crossV.position.y = 1.62;
+    const crossH = new THREE.Mesh(getBoxGeo(0.1, 0.1, 0.48), holyGoldMat);
+    crossH.position.y = 1.68;
+    const crystal = new THREE.Mesh(getBoxGeo(0.2, 0.2, 0.2), holyCrystalMat);
+    crystal.rotation.set(Math.PI / 4, Math.PI / 4, 0);
+    crystal.position.y = 1.68;
+    staffPivot.add(staffShaft, staffBandTop, crossV, crossH, crystal);
+    bodyRoot.add(staffPivot);
+
+    parts.legL = legL;
+    parts.legR = legR;
+    parts.armL = armL;
+    parts.armR = armR;
+    parts.skirtGroup = skirtGroup;
+    parts.head = head;
+    parts.haloGroup = haloGroup;
+    parts.staffPivot = staffPivot;
+    parts.crystal = crystal;
+    parts.crystalMat = holyCrystalMat;
   } else {
     // MINECRAFT VOXEL DRAGON RIDER: Blocky Team Drake + Voxel Dragon Knight
     const drakeGroup = new THREE.Group();
@@ -3356,12 +4154,12 @@ export function createUnit(side, role, isTroll = false) {
     bodyRoot.add(drakeGroup);
 
     const drakeMat = voxelMat(c.primary, { tex: c.drakeTex, roughness: 0.88 });
-    const drakeDarkMat = voxelMat(c.secondary, { roughness: 0.92 });
-    const drakeBellyMat = voxelMat(side === 0 ? 0x93c5fd : 0xf59e0b, { roughness: 0.85 });
-    const membraneMat = voxelMat(side === 0 ? 0x438fff : 0xe94235, {
+    const drakeDarkMat = registerSideColorMat(side, voxelMat(c.secondary, { roughness: 0.92 }), 'secondary');
+    const drakeBellyMat = registerSideColorMat(side, voxelMat(side === 0 ? 0x93c5fd : 0xf59e0b, { roughness: 0.85 }), 'accent');
+    const membraneMat = registerSideColorMat(side, voxelMat(side === 0 ? 0x438fff : 0xe94235, {
       roughness: 0.88,
       side: 'd',
-    });
+    }), 'primary');
     const spineMat = voxelMat(PALETTE.enderSpine, { roughness: 0.85 });
     const eyeMat = voxelMat(0xfef08a, { emissive: 0xf59e0b, emissiveIntensity: 2.4, roughness: 0.2 });
 
@@ -3431,7 +4229,7 @@ export function createUnit(side, role, isTroll = false) {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }), DRAGON_BREATH_BLOCKS);
-    breathGroup.position.set(1.27, -0.17, 0);
+    breathGroup.position.set(1.30, -0.15, 0);
     breathGroup.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     breathGroup.frustumCulled = false;
     breathGroup.visible = false;
@@ -3636,6 +4434,9 @@ export function createUnit(side, role, isTroll = false) {
   };
 }
 
+const throwPivotOffset = new THREE.Vector3();
+const TROLL_LANDING_TIME = 0.32;
+
 export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle = 0) {
   const { group, parts, role, side, hpBar, flashMeshes } = uObj;
   const wx = worldPos.x;
@@ -3650,7 +4451,14 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
   parts.shadowDisc.position.y = groundY - wy + 0.034;
   parts.shadowDisc.scale.set((role === Role.Cavalry ? 1.3 : 1) * sSize * altScale, sSize * 0.72 * altScale, 1);
 
-  const facing = (simUnit.facing ?? (side === 0 ? 1 : -1)) >= 0 ? 0 : Math.PI;
+  const spectating = simUnit.spectating;
+  const attackingFromOutside = spectating && (simUnit.drawing || simUnit.attackFlash > 0);
+  const toss = simUnit.tornado?.standThrow;
+  const trollStandThrow = toss?.active && toss.fromTroll;
+  const facing = trollStandThrow ? Math.atan2(laneToWorldZ(toss.startLane) - FRONT_STANDS.z,
+    gameToWorldX(toss.standX) - gameToWorldX(toss.startX)) : attackingFromOutside
+    ? Math.atan2(wz - laneToWorldZ(simUnit.effectLaneOffset), gameToWorldX(simUnit.effectX) - wx)
+    : spectating ? Math.atan2(wz, -wx) : (simUnit.facing ?? (side === 0 ? 1 : -1)) >= 0 ? 0 : Math.PI;
   const alive = simUnit.alive !== false && (simUnit.hp ?? 1) > 0;
 
   if (!alive) {
@@ -3660,6 +4468,8 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     const falling = smoothStep(p / 0.62);
     parts.bodyRoot.rotation.x = falling * (side === 0 ? 1.44 : -1.44);
     parts.bodyRoot.rotation.z = falling * -0.32;
+    parts.bodyRoot.position.x = 0;
+    parts.bodyRoot.position.z = 0;
     parts.bodyRoot.position.y = role === Role.DragonRider ? -2.4 * falling : 0.24 * falling - 0.28 * p;
     const fadeScale = Math.max(0.01, 1 - smoothStep((p - 0.48) / 0.52));
     parts.bodyRoot.scale.setScalar(fadeScale);
@@ -3672,6 +4482,7 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     if (parts.iceBlock) parts.iceBlock.visible = false;
     if (parts.poisonBubbles) parts.poisonBubbles.visible = false;
     if (parts.slowShackles) parts.slowShackles.visible = false;
+    if (parts.earthDebris) parts.earthDebris.visible = false;
     if (parts.atkAura) parts.atkAura.visible = false;
     return;
   }
@@ -3693,6 +4504,8 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     uObj._castPhase = uObj.animPhase;
     uObj._castBlend = 0;
     uObj._pitch = 0;
+    uObj._trollAirborne = false;
+    uObj._trollLanding = 0;
   }
   const turn = THREE.MathUtils.euclideanModulo(facing - uObj._facingYaw + Math.PI, Math.PI * 2) - Math.PI;
   uObj._facingYaw += turn * blend;
@@ -3700,21 +4513,35 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
   const clampedSlope = Math.max(-0.35, Math.min(0.35, slopeAngle));
   const slopePitch = role === Role.DragonRider ? 0 : role === Role.Cavalry ? clampedSlope : clampedSlope * 0.35;
   const windborne = (simUnit.tornado?.lift ?? 0) > 0;
-  const tumbling = !uObj.isTroll && (simUnit.blastLiftTimer ?? 0) > 0 && simUnit.thrownToCastle;
-  const onStand = simUnit.tornado?.standThrow.active && simUnit.tornado.standThrow.standBlend === 1;
-  if (onStand) {
-    parts.bodyRoot.rotation.set(0, wx < 0 ? 0 : Math.PI, -1.34);
-  } else if (simUnit.tornado?.dragonHeld) {
-    parts.bodyRoot.rotation.set(Math.sin(time * 8) * 0.12, uObj._facingYaw, Math.sin(time * 6) * 0.18);
+  const trollBlast = simUnit.blastLiftTimer > 0 && (simUnit.thrownToCastle || simUnit.trollRamLift);
+  const tumbling = !uObj.isTroll && role !== Role.DragonRider && (trollStandThrow || trollBlast);
+  const throwProgress = trollStandThrow ? toss.standBlend : trollBlast
+    ? THREE.MathUtils.clamp(1 - simUnit.blastLiftTimer / (simUnit.blastLiftDuration || 0.42), 0, 1) : 0;
+  uObj._trollLanding = uObj._trollAirborne && !tumbling && !windborne ? TROLL_LANDING_TIME :
+    Math.max(0, uObj._trollLanding - dt);
+  uObj._trollAirborne = tumbling;
+  const landing = uObj._trollLanding / TROLL_LANDING_TIME;
+  const bracing = landing > 0 ? Math.sin(Math.PI * landing) * landing : 0;
+  const tuck = Math.sin(Math.PI * throwProgress);
+  const airbornePose = Math.min(1, tuck + bracing);
+  const body = parts.bodyRoot;
+  if (simUnit.tornado?.dragonHeld) {
+    body.rotation.set(Math.sin(time * 8) * 0.12, uObj._facingYaw, Math.sin(time * 6) * 0.18, 'XYZ');
+  } else if (tumbling || landing > 0) {
+    if (tumbling) {
+      uObj._trollSpinDirection = trollStandThrow ? 1 : Math.sign(simUnit.knockbackVelocity * Math.cos(uObj._facingYaw)) || 1;
+    }
+    const turnover = trollStandThrow || simUnit.thrownToCastle
+      ? 2 * Math.PI * smoothStep((throwProgress - 0.12) / 0.84) : 0;
+    const pitch = turnover - 0.58 * Math.sin(2 * Math.PI * throwProgress) + bracing * 0.52;
+    body.rotation.set(tuck * 0.31, uObj._facingYaw, -uObj._trollSpinDirection * pitch, 'YZX');
   } else if (windborne) {
     const tilt = Math.min(1, simUnit.tornado.lift / 24);
     const spin = time * 4 + uObj.animPhase;
-    parts.bodyRoot.rotation.set(Math.sin(spin) * 0.8 * tilt, uObj._facingYaw + Math.sin(spin * 0.7) * 1.1 * tilt,
-      Math.cos(spin) * 1.2 * tilt);
-  } else if (tumbling) {
-    parts.bodyRoot.rotation.set(0, uObj._facingYaw, time * 10 * ((simUnit.knockbackVelocity ?? 0) >= 0 ? -1 : 1));
+    body.rotation.set(Math.sin(spin) * 0.8 * tilt, uObj._facingYaw + Math.sin(spin * 0.7) * 1.1 * tilt,
+      Math.cos(spin) * 1.2 * tilt, 'XYZ');
   } else {
-    parts.bodyRoot.rotation.set(0, uObj._facingYaw, Math.cos(uObj._facingYaw) * slopePitch);
+    body.rotation.set(0, uObj._facingYaw, Math.cos(uObj._facingYaw) * slopePitch, 'XYZ');
   }
   parts.bodyRoot.position.y = 0;
 
@@ -3724,13 +4551,13 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
 
   const frozen = (simUnit.freezeTimer ?? 0) > 0;
   const poisoned = (simUnit.poisonTicks ?? 0) > 0;
-  const slowed = (simUnit.slowTimer ?? 0) > 0;
+  const slowed = (simUnit.slowTimer ?? 0) > 0 || (!frozen && (simUnit.iceSlowTimer ?? 0) > 0);
   const atkBuffed = (simUnit.atkBuffTimer ?? 0) > 0;
 
   const t = time + uObj.animPhase;
   const galloping = role === Role.Cavalry && (simUnit.chargeDistance ?? 0) >= 16;
   const speed = uObj.isTroll ? 5.4 : role === Role.Cavalry ? (galloping ? 13.5 : 9.4) : 8.2;
-  const moveTarget = moving && !frozen && !windborne && !(simUnit.knockbackTimer > 0) ? 1 : 0;
+  const moveTarget = moving && !frozen && !windborne && !(simUnit.knockbackTimer > 0) && landing === 0 ? 1 : 0;
   uObj._moveBlend += (moveTarget - uObj._moveBlend) * blend;
   if (!frozen) {
     const moveSign = Math.sign((dx || simUnit.vx || 1) * (simUnit.facing ?? (side === 0 ? 1 : -1)));
@@ -3742,13 +4569,13 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
   const walkBob = role !== Role.DragonRider && role !== Role.Mage
     ? (1 - Math.cos(gait * 2)) * stride * (role === Role.Cavalry ? 0.12 : uObj.isTroll ? 0.08 : 0.055)
     : 0;
-  parts.bodyRoot.position.y = onStand ? 0.26 : walkBob;
+  parts.bodyRoot.position.y = walkBob;
 
   // Classic Minecraft red hurt flash / green heal flash
   const hurt = simUnit.hurtFlash ?? 0;
   const heal = simUnit.healFlash ?? 0;
   const recoil = Math.min(1, Math.max(0, hurt * 5));
-  if (!tumbling && role !== Role.DragonRider) {
+  if (!tumbling && landing === 0 && role !== Role.DragonRider) {
     parts.bodyRoot.rotation.z += Math.cos(uObj._facingYaw) * recoil * 0.14;
     parts.bodyRoot.position.y += recoil * 0.06;
   }
@@ -3789,15 +4616,26 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
       const size = uObj.isTroll ? 2.45 : role === Role.Cavalry ? 1.4 : 1;
       for (let i = 0; i < parts.poisonBubbles.children.length; i++) {
         const b = parts.poisonBubbles.children[i];
-        const ang = t * 3.2 + (i * Math.PI * 2) / 3;
-        const rise = (t * 1.4 + i / 3) % 1;
-        b.position.set(Math.cos(ang) * 0.58 * size, (0.45 + rise * 1.8) * size, Math.sin(ang) * 0.58 * size);
+        const phase = i / parts.poisonBubbles.children.length;
+        const ang = t * 3.2 + phase * Math.PI * 2;
+        const rise = (t * 1.4 + phase) % 1;
+        b.position.set(Math.cos(ang) * 0.73 * size, (0.45 + rise * 2.1) * size, Math.sin(ang) * 0.73 * size);
         b.scale.setScalar(Math.sin(Math.PI * rise) * 0.83 + 0.17);
       }
     }
   }
   if (parts.slowShackles) {
     parts.slowShackles.visible = slowed;
+  }
+  parts.earthDebris.visible = simUnit.attackSlowTimer > 0;
+  if (parts.earthDebris.visible) {
+    const size = uObj.isTroll ? 2.4 : role === Role.Cavalry ? 1.5 : 1;
+    for (let i = 0; i < parts.earthDebris.children.length; i++) {
+      const rock = parts.earthDebris.children[i];
+      const angle = t * 2.7 + i * Math.PI * 2 / 3;
+      rock.position.set(Math.cos(angle) * size, (1.4 + 0.25 * Math.sin(angle)) * size, Math.sin(angle) * size);
+      rock.rotation.set(angle, -angle, 0);
+    }
   }
   if (parts.atkAura) {
     parts.atkAura.visible = atkBuffed;
@@ -3851,6 +4689,18 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
         parts.shieldBossMat.emissiveIntensity = 0;
       }
     }
+  } else if (role === Role.Infantry) {
+    parts.legL.rotation.z = swing * 0.72;
+    parts.legR.rotation.z = -swing * 0.72;
+    const attackAnim = impactPose(frozen ? 0 : simUnit.attackFlash ?? 0) * 1.1;
+    parts.bodyRoot.rotation.z = -stride * 0.08 - attackAnim * 0.1;
+    if (parts.armL) parts.armL.rotation.z = -swing * 0.65 + 0.18;
+    if (parts.weaponPivot) {
+      parts.weaponPivot.rotation.z = 0.28 + attackAnim * 0.85 + (moving ? swing * 0.2 : 0);
+      parts.weaponPivot.position.x = attackAnim * 0.18;
+    }
+    if (parts.head) parts.head.rotation.z = stride * 0.06 - attackAnim * 0.08;
+    if (parts.pennant) parts.pennant.rotation.y = Math.sin(t * (moving ? 11 : 6)) * (0.14 + stride * 0.24);
   } else if (role === Role.Cavalry) {
     const offsets = galloping ? GALLOP_OFFSETS : TROT_OFFSETS;
     for (let i = 0; i < parts.legs.length; i++) {
@@ -3898,6 +4748,7 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     }
     parts.aimArmR.position.x = 0.08 - tension * 0.32;
     parts.aimArmR.rotation.y = -0.54 - tension * 0.55;
+    parts.aimArmR.rotation.z = airbornePose * 0.61;
     parts.hood.rotation.z = (parts.bowPivot.rotation.z * 0.38 + swing * 0.045) * (1 - recoil * 0.7);
     parts.hood.rotation.y = -tension * 0.14;
     parts.scarf.rotation.z = -(stride * 0.4 + Math.sin(t * 4.1) * 0.09);
@@ -3998,25 +4849,63 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
         m.rotation.set(t * 2.5 + i, t * 3.2, 0);
       }
     }
+  } else if (role === Role.Priest) {
+    const casting = (simUnit.healFlash ?? 0) > 0 || (simUnit.attackFlash ?? 0) > 0;
+    const targetCast = casting && !frozen ? 1 : 0;
+    uObj._castBlend += (targetCast - uObj._castBlend) * blend;
+    const cb = uObj._castBlend;
+    if (parts.legL && parts.legR) {
+      parts.legL.rotation.z = swing * 0.36;
+      parts.legR.rotation.z = -swing * 0.36;
+    }
+    if (parts.skirtGroup) parts.skirtGroup.rotation.x = -swing * 0.09;
+    if (parts.armR) parts.armR.rotation.z = 0.38 + cb * 0.65 + (moving ? -swing * 0.14 : 0);
+    if (parts.armL) parts.armL.rotation.z = 0.22 + cb * 0.55 + (moving ? swing * 0.14 : 0);
+    if (parts.staffPivot) {
+      parts.staffPivot.position.y = 1.16 + cb * 0.32 + Math.sin(t * 2.2) * 0.03;
+      parts.staffPivot.rotation.z = -cb * 0.18 + Math.sin(t * 2.0) * 0.04;
+    }
+    if (parts.haloGroup) {
+      parts.haloGroup.rotation.x += dt * (0.9 + cb * 2.2);
+      parts.haloGroup.scale.setScalar(1 + cb * 0.22 + Math.sin(t * 3.5) * 0.04);
+    }
+    if (parts.crystal) {
+      parts.crystal.rotation.y += dt * (1.8 + cb * 3.5);
+    }
+    if (parts.crystalMat) {
+      parts.crystalMat.emissiveIntensity = 1.6 + cb * 2.0 + Math.sin(t * 4) * 0.25;
+    }
   } else if (role === Role.DragonRider) {
     const phase = simUnit.flightPhase ?? FlightPhase.Cruise;
     const isDive = phase === FlightPhase.Dive || phase === FlightPhase.GrabDive;
     const isBreath = phase === FlightPhase.Breath;
     const carrying = phase === FlightPhase.GrabCarry;
     const isClimb = phase === FlightPhase.Climb || carrying;
-    const breathing = isBreath && !frozen;
-    const airStrike = phase === FlightPhase.Cruise && !frozen ? impactPose(simUnit.attackFlash ?? 0, 0.32) : 0;
+    const airBreathDuration = 0.55;
+    const airBreathing = phase === FlightPhase.Cruise && !frozen && (simUnit.attackFlash ?? 0) > 0;
+    const breathing = (isBreath || airBreathing) && !frozen;
+    const breathDuration = isBreath ? 0.8 : airBreathDuration;
+    const breathElapsed = isBreath
+      ? THREE.MathUtils.clamp(0.8 - simUnit.flightTimer, 0, 0.8)
+      : airBreathing
+        ? THREE.MathUtils.clamp(airBreathDuration - (simUnit.attackFlash ?? 0), 0, airBreathDuration)
+        : 0;
+    const inhale = phase === FlightPhase.Dive && !frozen ? 1 - smoothStep(simUnit.flightTimer / 0.24) :
+      breathing ? 1 - smoothStep(breathElapsed / 0.13) : 0;
+    const release = breathing ? smoothStep(breathElapsed / 0.09) * (1 - smoothStep((breathElapsed - (breathDuration - 0.18)) / 0.18)) : 0;
+    const breathRecoil = breathing ? Math.sin(Math.PI * smoothStep(breathElapsed / 0.2)) : 0;
+    const airStrike = 0;
 
     const targetPitch = isDive ? -0.34 : isBreath ? -0.22 : isClimb ? 0.34 : Math.sin(t * 2.2) * 0.04;
     uObj._pitch += (targetPitch - uObj._pitch) * Math.min(1, dt * 8);
     parts.bodyRoot.rotation.z = uObj._pitch - airStrike * 0.12 + recoil * 0.14;
     parts.bodyRoot.rotation.x = THREE.MathUtils.clamp(-turn * 0.16, -0.32, 0.32);
-    parts.bodyRoot.position.y = Math.sin(uObj._wingPhase - 0.7) * (isDive ? 0.10 : 0.22);
+    parts.bodyRoot.position.y = spectating ? 1.5 : Math.sin(uObj._wingPhase - 0.7) * (isDive ? 0.10 : 0.22);
 
     const wingFreq = isClimb ? 9.0 : isDive ? 4.2 : 6.6;
     if (!frozen) uObj._wingPhase += wingFreq * dt;
-    const innerFlap = isDive ? 0.26 + Math.sin(uObj._wingPhase) * 0.2 : Math.sin(uObj._wingPhase) * 0.56;
-    const outerFlap = Math.sin(uObj._wingPhase - 0.9) * 0.44;
+    const innerFlap = spectating ? 0 : isDive ? 0.26 + Math.sin(uObj._wingPhase) * 0.2 : Math.sin(uObj._wingPhase) * 0.56;
+    const outerFlap = spectating ? 0 : Math.sin(uObj._wingPhase - 0.9) * 0.44;
     parts.wingL.shoulder.rotation.x = innerFlap;
     parts.wingL.outer.rotation.x = outerFlap;
     parts.wingR.shoulder.rotation.x = -innerFlap;
@@ -4024,40 +4913,46 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     parts.wingL.shoulder.rotation.y += ((isDive ? -0.25 : -0.07) - parts.wingL.shoulder.rotation.y) * blend;
     parts.wingR.shoulder.rotation.y = -parts.wingL.shoulder.rotation.y;
 
-    parts.neck1.rotation.z = Math.sin(t * 3.2) * 0.06 - (breathing ? 0.14 : 0) + airStrike * 0.11;
-    parts.neck2.rotation.z = Math.sin(t * 3.2 - 0.6) * 0.075 - (breathing ? 0.17 : 0);
-    parts.jawPivot.rotation.z = breathing ? -0.54 - Math.sin(t * 27) * 0.045 : -0.06 - airStrike * 0.48;
+    parts.neck1.rotation.z = Math.sin(t * 3.2) * 0.06 + inhale * 0.18 + breathRecoil * 0.13 - release * 0.14 + airStrike * 0.11;
+    parts.neck2.rotation.z = Math.sin(t * 3.2 - 0.6) * 0.075 + inhale * 0.14 + breathRecoil * 0.18 - release * 0.18;
+    parts.jawPivot.rotation.z = -0.06 - inhale * 0.30 - release * 0.58 - breathRecoil * 0.24 - airStrike * 0.48;
     parts.rider.rotation.z = uObj._pitch * 0.48 - airStrike * 0.26;
     parts.lanceGroup.rotation.z = 0.32 - airStrike * 0.45 - (isDive ? 0.3 : 0);
     for (let i = 0; i < parts.drakeLegs.length; i++) {
-      parts.drakeLegs[i].rotation.z = (carrying ? 0.04 : isDive ? -0.79 : -0.35) +
+      parts.drakeLegs[i].rotation.z = spectating ? 0 : (carrying ? 0.04 : isDive ? -0.79 : -0.35) +
         Math.sin(uObj._wingPhase - i * 0.55) * 0.13;
     }
 
     const breath = parts.breathGroup;
     breath.visible = breathing;
     if (breathing) {
-      breathTarget.set(gameToWorldX(simUnit.effectX ?? simUnit.x), gameToWorldY(simUnit.effectY ?? 240), wz * 0.5);
+      breathTarget.set(gameToWorldX(simUnit.effectX ?? simUnit.x), gameToWorldY(simUnit.effectY ?? 240),
+        laneToWorldZ(simUnit.effectLaneOffset ?? 0));
       breath.parent.worldToLocal(breathTarget).sub(breath.position);
       const length = breathTarget.length();
-      breath.quaternion.setFromUnitVectors(forwardAxis, breathTarget.normalize());
-      const remaining = Math.max(0, Math.min(0.8, simUnit.flightTimer ?? 0.4));
-      const fade = smoothStep(remaining / 0.15);
-      const reach = smoothStep((0.84 - remaining) / 0.18);
+      if (length > 0.001) breath.quaternion.setFromUnitVectors(forwardAxis, breathTarget.normalize());
+      const travelTime = THREE.MathUtils.clamp(length / 92, 0.13, 0.24);
+      const emitStep = isBreath ? 0.018 : 0.012;
+      let visibleBlocks = 0;
       for (let i = 0; i < DRAGON_BREATH_BLOCKS; i++) {
-        const p = (i + THREE.MathUtils.euclideanModulo(t * 26, 1)) / DRAGON_BREATH_BLOCKS;
-        const angle = i * 2.4 + t * 13;
-        const spread = 0.08 + p * 0.85;
-        const size = (0.21 + p * 0.6) * fade * (1 - 0.55 * p);
-        breathTransform.position.set(p * length * reach, Math.sin(angle) * spread, Math.cos(angle) * spread);
-        breathTransform.rotation.set(angle, p * 0.28, -p * 0.22);
-        breathTransform.scale.set((0.3 + length * 0.065) * fade, size, size);
+        const emittedAt = i * emitStep;
+        const p = (breathElapsed - emittedAt) / travelTime;
+        if (p <= 0 || p >= 1) continue;
+        const core = i % 3 !== 2;
+        const angle = i * 2.4 + p * 2.8;
+        const spread = (0.10 + p * p * 1.8) * (core ? 0.38 : 1);
+        const fade = smoothStep(p / 0.12) * (1 - smoothStep((p - 0.76) / 0.24));
+        const size = (0.22 + p * 0.62) * fade * (core ? 1 : 0.65);
+        breathTransform.position.set(p * length, Math.sin(angle) * spread, Math.cos(angle) * spread);
+        breathTransform.rotation.set(angle, p * 0.19, -p * 0.17);
+        breathTransform.scale.set((0.42 + length * (core ? 0.13 : 0.052)) * fade, size, size);
         breathTransform.updateMatrix();
-        breath.setMatrixAt(i, breathTransform.matrix);
-        breath.setColorAt(i, breathPalette[Math.floor(p * breathPalette.length)]);
+        breath.setMatrixAt(visibleBlocks, breathTransform.matrix);
+        breath.setColorAt(visibleBlocks++, breathPalette[core ? Math.floor(p * 3) : 3]);
       }
+      breath.count = visibleBlocks;
       breath.instanceMatrix.needsUpdate = true;
-      breath.instanceColor.needsUpdate = true;
+      if (breath.instanceColor) breath.instanceColor.needsUpdate = true;
     }
 
     if (parts.tail1) {
@@ -4070,6 +4965,33 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
       parts.cape2.rotation.z = Math.sin(t * 10.5 - 1.1) * 0.24;
     }
     if (parts.lPennant) parts.lPennant.rotation.y = Math.sin(t * 13) * 0.28;
+  }
+
+  if (tumbling || landing > 0) {
+    const pose = airbornePose;
+    if (role === Role.Cavalry) {
+      for (let i = 0; i < parts.legs.length; i++) {
+        parts.legs[i].rotation.z *= 1 - pose;
+        parts.knees[i].rotation.z -= pose * (i < 2 ? 0.95 : 0.58);
+      }
+      parts.rider.rotation.z -= pose * 0.48;
+    } else {
+      parts.legL.rotation.z -= pose * 0.60;
+      parts.legR.rotation.z += pose * 0.36;
+      const leadArm = parts.weaponPivot ?? parts.armR;
+      if (leadArm) leadArm.rotation.z += pose * 0.61;
+      if (parts.armL) parts.armL.rotation.z += pose * 0.42;
+    }
+    // Keep the torso on the flight arc; rotating around the feet makes the body swing wide.
+    const pivotHeight = (role === Role.Cavalry ? 1.65 : 1.15) * smoothStep(throwProgress / 0.15) *
+      (1 - smoothStep((throwProgress - 0.8) / 0.2));
+    throwPivotOffset.set(0, pivotHeight, 0).applyQuaternion(body.quaternion);
+    body.position.x = -throwPivotOffset.x;
+    body.position.y += pivotHeight - throwPivotOffset.y - bracing * 0.27;
+    body.position.z = -throwPivotOffset.z;
+  } else {
+    body.position.x = 0;
+    body.position.z = 0;
   }
 
   // Voxel protective magic ward cage
@@ -4099,7 +5021,7 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
   }
 
   const maxHp = simUnit.maxHp || 100;
-  setHealthBarRatio(hpBar, (simUnit.hp ?? maxHp) / maxHp, camera);
+  setHealthBarRatio(hpBar, spectating ? 1 : (simUnit.hp ?? maxHp) / maxHp, camera);
 }
 
 // ============================================================================
@@ -4249,6 +5171,23 @@ export function updateCatapult(catObj, simCat, dt, groundYOverride = null) {
 export function createCover(kind = 0) {
   const group = new THREE.Group();
   const isStone = kind === 1;
+
+  if (kind === 2) {
+    const clay = voxelMat(0x9a5525, { tex: 'dirt', roughness: 0.96 });
+    const stone = voxelMat(0xd99c58, { tex: 'sandstone', roughness: 0.94 });
+    const width = EARTH_WALL_HALF_WIDTH * 2 * FIELD_COLUMNS / GAME_WIDTH;
+    const height = EARTH_WALL_HEIGHT * 0.2;
+    const base = enableShadow(new THREE.Mesh(getBoxGeo(width, height - 0.55, FIELD_ROWS), clay));
+    base.position.y = (height - 0.55) / 2;
+    group.add(base);
+    for (let i = -4; i <= 4; i++) {
+      const capHeight = i % 2 === 0 ? 0.55 : 0.25;
+      const cap = enableShadow(new THREE.Mesh(getBoxGeo(width * 0.82, capHeight, FIELD_ROWS / 9), i % 2 === 0 ? stone : clay));
+      cap.position.set(0, height - 0.55 + capHeight / 2, i * FIELD_ROWS / 9);
+      group.add(cap);
+    }
+    return { group, base };
+  }
 
   if (isStone) {
     // Voxel Cobblestone & Stone-Brick Wall
@@ -4647,7 +5586,7 @@ export function createStuckArrowMesh() {
 }
 
 // ============================================================================
-// 8. Instanced Projectile Batch Renderer (6 draw calls total for all arrows)
+// 8. Instanced Projectile Batch Renderer
 // ============================================================================
 
 const _projMat4 = new THREE.Matrix4();
@@ -4695,9 +5634,10 @@ function buildArrowKindGeometry(kind) {
   const isFire = kind === ArrowKind.Fire;
   const isIce = kind === ArrowKind.Ice;
   const isPoison = kind === ArrowKind.Poison;
+  const elementColor = isFire || isIce || isPoison ? undefined : MAGIC_ELEMENT_META[ARROW_MAGIC_ELEMENT[kind]]?.hex;
   const shaftHex = isFire ? PALETTE.oakLog : PALETTE.oakPlank;
-  const tipHex = isFire ? PALETTE.fireCore : isIce ? 0xe0f2fe : isPoison ? 0xd9f99d : PALETTE.steel;
-  const fletchHex = isFire ? 0xf97316 : isIce ? 0x38bdf8 : isPoison ? 0x4ade80 : 0xf8fafc;
+  const tipHex = elementColor ?? (isFire ? PALETTE.fireCore : isIce ? 0xe0f2fe : isPoison ? 0xd9f99d : PALETTE.steel);
+  const fletchHex = elementColor ?? (isFire ? 0xf97316 : isIce ? 0x38bdf8 : isPoison ? 0x4ade80 : 0xf8fafc);
   const specs = [
     [1.75, 0.09, 0.09, 0, 0, 0, shaftHex],
     [0.18, 0.22, 0.22, 0.86, 0, 0, tipHex],
@@ -4705,8 +5645,8 @@ function buildArrowKindGeometry(kind) {
     [0.38, 0.26, 0.05, -0.78, 0, 0, fletchHex],
     [0.38, 0.05, 0.26, -0.78, 0, 0, fletchHex],
   ];
-  if (isFire || isIce || isPoison) {
-    const auraHex = isFire ? 0xf97316 : isIce ? 0x7dd3fc : 0x4ade80;
+  if (isFire || isIce || isPoison || elementColor) {
+    const auraHex = elementColor ?? (isFire ? 0xf97316 : isIce ? 0x7dd3fc : 0x4ade80);
     specs.push([0.36, 0.28, 0.28, 0.72, 0, 0, auraHex]);
     specs.push([0.24, 0.2, 0.2, 0.35, 0, 0, auraHex]);
   }
@@ -4736,6 +5676,9 @@ export function createProjectileBatches(maxArrows = 256, maxStuckArrows = 160) {
     [ArrowKind.Fire, true],
     [ArrowKind.Ice, true],
     [ArrowKind.Poison, true],
+    [ArrowKind.Thunder, true],
+    [ArrowKind.Earth, true],
+    [ArrowKind.Wind, true],
     [ArrowKind.Boulder, false],
   ];
 
@@ -4772,6 +5715,9 @@ export function updateProjectileBatches(batches, sim) {
     [ArrowKind.Fire]: 0,
     [ArrowKind.Ice]: 0,
     [ArrowKind.Poison]: 0,
+    [ArrowKind.Thunder]: 0,
+    [ArrowKind.Earth]: 0,
+    [ArrowKind.Wind]: 0,
     [ArrowKind.Boulder]: 0,
   };
 
@@ -4794,8 +5740,13 @@ export function updateProjectileBatches(batches, sim) {
       } else {
         const vx = a.vx ?? 1;
         const vy = -(a.vy ?? 0);
-        const angle = Math.atan2(vy, vx);
-        _projEuler.set(0, 0, angle);
+        if (a.fromSpectator) {
+          const dx = vx * FIELD_COLUMNS / GAME_WIDTH;
+          const dz = laneToWorldZ(a.laneSpeed);
+          _projEuler.set(0, Math.atan2(-dz, dx), Math.atan2(vy * 0.2, Math.hypot(dx, dz)), 'YZX');
+        } else {
+          _projEuler.set(0, 0, Math.atan2(vy, vx), 'XYZ');
+        }
         _projScale.setScalar(1);
       }
       _projQuat.setFromEuler(_projEuler);

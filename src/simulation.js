@@ -1,5 +1,6 @@
 import {
   GAME_WIDTH,
+  FIELD_ROWS,
   TERRAIN_PROFILES,
   AIRDROP_RADIUS,
   AIRDROP_DESCENT,
@@ -37,6 +38,7 @@ import {
   WALL_ARCHER_DAMAGE,
   DRAGON_AIR_DAMAGE,
   DRAGON_AIR_RANGE,
+  DRAGON_AIR_STANDOFF,
   DRAGON_BREATH_RADIUS,
   DRAGON_WIND_SPEED_FACTOR,
   DRAGON_RAIN_DAMAGE_PERCENT,
@@ -56,12 +58,17 @@ import {
   FlightPhase,
   RunState,
   ArrowKind,
+  ARROW_MAGIC_ELEMENT,
   MagicElement,
   MAGIC_ELEMENT_COUNT,
+  ELEMENTAL_TERRAIN_CENTERS,
+  ELEMENTAL_TERRAIN_RADIUS,
+  EARTH_WALL_HALF_WIDTH,
+  EARTH_WALL_HEIGHT,
+  ELEMENTAL_TERRAIN_META,
   WeatherKind,
-  WEATHER_COUNT,
+  WEATHER_KINDS,
   SNOW_ATTACK_RATE_MULT,
-  FOG_MOVE_SPEED_MULT,
   MAX_METEORS,
   METEOR_EXPLOSION_RADIUS,
   METEOR_DAMAGE,
@@ -75,8 +82,77 @@ import {
   FRONT_STANDS,
   worldToGameX,
   laneToWorldZ,
+  getUnitBlastLift,
 } from './constants.js';
-
+import {
+  applyCommanderFormationRoleOrders,
+  evaluateCommanderMacroAI,
+  getUnitTacticalMoveDecision,
+  getFormationCombatModifiers,
+} from './commander-ai.js';
+import {
+  SHIELD_SOURCE,
+  MARK_KIND,
+  MAX_GROUND_ZONES,
+  getCommanderById,
+  pickRandomCommanderId,
+  createCommanderState,
+  createGroundZone,
+  getCommanderSkillStatus,
+  getCommanderHudState,
+  castCommanderSkill,
+  initRoundCommanders,
+  updateCommandersRuntime,
+  onUnitInitialized,
+  onWeatherChanged,
+  onStrategyCast,
+  getCommanderRoleWeights,
+  getCommanderRoleCost,
+  getCommanderTrainingTime,
+  getCommanderMaxTrainingSlots,
+  getCommanderPopRegenMult,
+  getPreferredStrategies,
+  getMageBehavior,
+  getEffectiveWind,
+  getAttackRangeMult,
+  getAttackRateMult,
+  getMoveSpeedMult,
+  getDamageOutgoingMult,
+  getDamageIncomingMult,
+  getCastleDamageIncomingMult,
+  getHealAmountMult,
+  getShieldRecoilMult,
+  getShieldArrowBlockChance,
+  isCavalryIgnoringShields,
+  getShieldValueMult,
+  getArrowSpeedMult,
+  getBreathRadiusMult,
+  getTrollGrabCooldownMult,
+  getTrollThrowDistanceMult,
+  resolveBowShotModifiers,
+  pickRobinSniperTarget,
+  getCommanderTargetPriorityOffset,
+  pickUgFrenzyGrabTarget,
+  tryHawkeGateIntercept,
+  onShieldBrokenByDamage,
+  onBeforeUnitDeath,
+  onUnitDeath,
+  onShieldBlockArrow,
+  onMeleeDamageTaken,
+  onBasicAttackHit,
+  onArrowImpactUnit,
+  onDragonDiveHit,
+  onDragonAirKill,
+  onTrollThrowHitCastle,
+  onThunderBoltHits,
+  applyPoisonStack,
+  triggerChainLightning,
+} from './commander-runtime.js';
+import {
+  DEFAULT_RULES_MODE,
+  normalizeRulesMode,
+  getProductionReworkConfig,
+} from './balance-rules.js';
 const TRAINING_TIME = ROLE_META.map((r) => r.trainingTime);
 const UNIT_HP = ROLE_META.map((r) => r.hp);
 const BASE_DAMAGE = ROLE_META.map((r) => r.damage);
@@ -89,10 +165,10 @@ const STRATEGY_COST = STRATEGY_META.map((s) => s.cost);
 const STRATEGY_DURATION = STRATEGY_META.map((s) => s.duration);
 
 const DOCTRINE_WEIGHTS = [
-  [35, 10, 20, 25, 10], // Guard
-  [25, 10, 40, 15, 10], // Volley
-  [20, 15, 20, 15, 30], // Dragon
-  [20, 40, 15, 15, 10], // Rush
+  [20, 10, 20, 12, 10, 15, 13], // Guard
+  [15, 10, 40, 8, 10, 10, 7],   // Volley
+  [12, 15, 20, 8, 30, 8, 7],    // Dragon
+  [10, 40, 15, 8, 10, 10, 7],   // Rush
 ];
 
 const PREFERRED_STRATEGIES = [
@@ -104,9 +180,9 @@ const PREFERRED_STRATEGIES = [
 
 const DOCTRINE_PREFERENCE = [5, 9, 11, 12];
 const LANE_OFFSETS = [-8, -3, 2, 7];
-const RALLY_X = [82.0, 72.0, 61.0, 53.0, 92.0];
+const RALLY_X = [82.0, 72.0, 61.0, 53.0, 92.0, 78.0, 55.0];
 const BASE_RALLY_THRESHOLD = [13, 12, 11, 10];
-const ROLE_LIMIT_PERCENT = [40, 40, 50, 30];
+const ROLE_LIMIT_PERCENT = [40, 40, 50, 30, 10, 40, 30];
 const ACTIVE_SKILL_COOLDOWNS = Object.freeze({ volley: 12, fireRain: 24, gust: 10, tornado: 24 });
 const DIFFICULTIES = Object.freeze({
   easy: { hp: 0.85, attack: 0.8, training: 0.85 },
@@ -140,13 +216,17 @@ function createRoundStats() {
   return Array.from({ length: 2 }, () => ({ kills: 0, damage: 0, healing: 0, strategies: 0 }));
 }
 
+function migrateWeatherKind(weather) {
+  return weather === 5 ? WeatherKind.Storm : weather; // Former fog ID in existing saves.
+}
+
 function normalizeSandbox(config = {}) {
   const count = (value) => Number.isFinite(Number(value)) ? Math.max(5, Math.min(TEAM_SIZE, Math.trunc(Number(value)))) : TEAM_SIZE;
-  const weather = Number(config.weather ?? -1);
+  const weather = migrateWeatherKind(Number(config.weather ?? -1));
   return {
     leftCount: count(config.leftCount),
     rightCount: count(config.rightCount),
-    weather: Number.isInteger(weather) && weather >= -1 && weather < WEATHER_COUNT ? weather : -1,
+    weather: WEATHER_KINDS.includes(weather) ? weather : -1,
     terrain: config.terrain === 'flat' || TERRAIN_PROFILES.some(([id]) => id === config.terrain) ? config.terrain : 'random',
     boss: ['auto', 'on', 'off'].includes(config.boss) ? config.boss : 'auto',
   };
@@ -181,20 +261,22 @@ function clampCol(x) {
 }
 
 function createTornadoFlight() {
-  return { slot: -1, lift: 0, carry: 0, drift: 0, dragonHeld: false, dropSpeed: 0, dragonCarrier: 0,
+  return { slot: -1, lift: 0, carry: 0, drift: 0, fallSpeed: 0, dragonHeld: false, dropSpeed: 0, dragonCarrier: 0,
     standThrow: createStandThrow() };
 }
 
 function createStandThrow() {
   return { active: false, time: 0, startX: 0, startY: 0, startLane: 0, standX: 0, y: 0, standBlend: 0,
-    arc: 0, damage: 0, creditEnemy: false };
+    arc: 0, fromTroll: false };
 }
 
-const STAND_THROW_FLIGHT = 1.1;
-const STAND_THROW_RECOVERY = 1.95;
-const STAND_THROW_END = 3.02;
 const STAND_LANE = FRONT_STANDS.z / laneToWorldZ(1);
 const STAND_GAME_Y = 282 - (FRONT_STANDS.nominalGroundY + FRONT_STANDS.firstStep) / 0.2;
+
+function isOutsideField(position) {
+  return position.x < 0 || position.x >= GAME_WIDTH ||
+    Math.abs(laneToWorldZ(position.laneOffset + (position.tornado?.drift ?? 0))) >= FIELD_ROWS / 2;
+}
 
 function createDragonState(hp = 220, alive = false) {
   return {
@@ -207,6 +289,7 @@ function createUnit() {
   return {
     tornado: createTornadoFlight(),
     alive: false,
+    spectating: false,
     level: 1,
     spawnSerial: 0,
     x: 50.0,
@@ -225,6 +308,7 @@ function createUnit() {
     drawDuration: 0.7,
     aimDeg: 48.0,
     aimSpeed: 280.0,
+    aimTime: 0,
     hurtFlash: 0.0,
     captain: false,
     role: Role.Bow,
@@ -239,6 +323,8 @@ function createUnit() {
     freezeTimer: 0.0,
     freezeImmuneTimer: 0.0,
     slowTimer: 0.0,
+    iceSlowTimer: 0.0,
+    attackSlowTimer: 0.0,
     poisonTicks: 0,
     poisonTickTimer: 0.0,
     poisonDmg: 2,
@@ -250,6 +336,7 @@ function createUnit() {
     blockFlash: 0.0,
     deployDust: 0.0,
     blastLiftTimer: 0.0,
+    trollRamLift: false,
     blastLiftHeight: 0.0,
     laneOffset: 0,
     protectionHp: 0,
@@ -274,6 +361,7 @@ function createUnit() {
     attackFlash: 0.0,
     effectX: 0.0,
     effectY: 0.0,
+    effectLaneOffset: 0,
     effectRadius: DRAGON_BREATH_RADIUS,
     leftSide: true,
     garrisonSlot: -1,
@@ -284,11 +372,51 @@ function createUnit() {
     trollRockCooldown: 0.0,
     trollGrabCooldown: 0.0,
     trollRegenTimer: 1.0,
+    shotCount: 0,
+    frostStacks: 0,
+    frostTimer: 0.0,
+    absoluteZeroFreeze: false,
+    poisonStacks: 0,
+    poisonExtendCd: 0.0,
+    markTimer: 0.0,
+    markKind: 0,
+    armorShredTimer: 0.0,
+    paralyzeTimer: 0.0,
+    shieldSource: 0,
+    sanctuarySaved: false,
+    starZoneEntered: false,
+    starZoneSlowUsed: false,
+    holyHealCleansed: false,
+    wallInterceptCd: 0.0,
+    gateGuardTimer: 0.0,
+    coverFireCd: 0.0,
+    brokkEmpower: false,
+    huoquFastReload: false,
+    hasteTimer: 0.0,
+    gambleNextElement: -1,
+    chargeRefresh: false,
+    forcedDive: false,
+    forcedDiveMark: false,
+    _mageClass: '',
+    _shieldClass: '',
+    _trollHpScaled: false,
+    _bHealLockout: 0,
+    _bAtkBuffTimer: 0,
+    _bMoveBuffTimer: 0,
+    _bRangeBuffTimer: 0,
+    _bCleanseCd: 0,
+    _bAtkBuffCd: 0,
+    _bMoveBuffCd: 0,
+    _bRangeBuffCd: 0,
+    _bPriestAtkCd: 0,
+    _bPriestMoveCd: 0,
+    _bPriestRangeCd: 0,
   };
 }
 
 function resetUnit(u) {
   u.alive = true;
+  u.spectating = false;
   u.level = 1;
   u.x = 50.0;
   u.homeX = 50.0;
@@ -306,6 +434,7 @@ function resetUnit(u) {
   u.drawDuration = 0.7;
   u.aimDeg = 48.0;
   u.aimSpeed = 280.0;
+  u.aimTime = 0;
   u.hurtFlash = 0.0;
   u.captain = false;
   u.role = Role.Bow;
@@ -320,6 +449,8 @@ function resetUnit(u) {
   u.freezeTimer = 0.0;
   u.freezeImmuneTimer = 0.0;
   u.slowTimer = 0.0;
+  u.iceSlowTimer = 0.0;
+  u.attackSlowTimer = 0.0;
   u.poisonTicks = 0;
   u.poisonTickTimer = 0.0;
   u.poisonDmg = 2;
@@ -331,6 +462,7 @@ function resetUnit(u) {
   u.blockFlash = 0.0;
   u.deployDust = 0.0;
   u.blastLiftTimer = 0.0;
+  u.trollRamLift = false;
   u.blastLiftHeight = 0.0;
   u.laneOffset = 0;
   u.protectionHp = 0;
@@ -356,6 +488,7 @@ function resetUnit(u) {
   u.attackFlash = 0.0;
   u.effectX = 0.0;
   u.effectY = 0.0;
+  u.effectLaneOffset = 0;
   u.effectRadius = DRAGON_BREATH_RADIUS;
   u.leftSide = true;
   u.garrisonSlot = -1;
@@ -366,6 +499,46 @@ function resetUnit(u) {
   u.trollRockCooldown = 0.0;
   u.trollGrabCooldown = 0.0;
   u.trollRegenTimer = 1.0;
+  u.shotCount = 0;
+  u.frostStacks = 0;
+  u.frostTimer = 0.0;
+  u.absoluteZeroFreeze = false;
+  u.poisonStacks = 0;
+  u.poisonExtendCd = 0.0;
+  u.markTimer = 0.0;
+  u.markKind = 0;
+  u.armorShredTimer = 0.0;
+  u.paralyzeTimer = 0.0;
+  u.shieldSource = 0;
+  u.sanctuarySaved = false;
+  u.starZoneEntered = false;
+  u.starZoneSlowUsed = false;
+  u.holyHealCleansed = false;
+  u.wallInterceptCd = 0.0;
+  u.gateGuardTimer = 0.0;
+  u.coverFireCd = 0.0;
+  u.brokkEmpower = false;
+  u.huoquFastReload = false;
+  u.hasteTimer = 0.0;
+  u.gambleNextElement = -1;
+  u.chargeRefresh = false;
+  u.forcedDive = false;
+  u.forcedDiveMark = false;
+  u._scorchTickedAt = -10.0;
+  u._mageClass = '';
+  u._shieldClass = '';
+  u._trollHpScaled = false;
+  u._bHealLockout = 0;
+  u._bAtkBuffTimer = 0;
+  u._bMoveBuffTimer = 0;
+  u._bRangeBuffTimer = 0;
+  u._bCleanseCd = 0;
+  u._bAtkBuffCd = 0;
+  u._bMoveBuffCd = 0;
+  u._bRangeBuffCd = 0;
+  u._bPriestAtkCd = 0;
+  u._bPriestMoveCd = 0;
+  u._bPriestRangeCd = 0;
 }
 
 export class ArcherSim {
@@ -383,6 +556,7 @@ export class ArcherSim {
 
     this.leftTeam = Array.from({ length: TEAM_SIZE }, createUnit);
     this.rightTeam = Array.from({ length: TEAM_SIZE }, createUnit);
+    this.fieldSpectators = [];
 
     this.covers = [
       { x: 75, hp: 90, maxHp: 90, leftSide: true },
@@ -427,6 +601,13 @@ export class ArcherSim {
       y: 0.0,
       vx: 0.0,
       vy: 0.0,
+      sniper: false,
+      speedMult: 1.0,
+      shooterSerial: 0,
+      fromSpectator: false,
+      laneOffset: 0,
+      laneTarget: 0,
+      laneSpeed: 0,
     }));
 
     this.crowdStones = Array.from({ length: MAX_CROWD_STONES }, () => ({
@@ -511,6 +692,9 @@ export class ArcherSim {
     this.roundStats = createRoundStats();
     this.manualOrder = ['auto', 'auto'];
     this.manualFormation = [-1, -1];
+    this.manualRoleOrders = [Array(ROLE_COUNT).fill(-1), Array(ROLE_COUNT).fill(-1)];
+    this.autoRoleOrders = [Array(ROLE_COUNT).fill(Posture.Guard), Array(ROLE_COUNT).fill(Posture.Guard)];
+    this.roleOrderTimer = 0;
     this.actionCooldowns = { volley: 0, fireRain: 0, gust: 0, tornado: 0 };
     this.difficulty = 'normal';
     this.sandboxConfig = null;
@@ -607,8 +791,24 @@ export class ArcherSim {
     this.magicElementOverride = [-1, -1];
     this._mageElementCounter = [0, 0];
 
+    this.commanders = ['barton', null];
+    this.autoRandomEnemyCommander = true;
+    this.commanderState = [createCommanderState(), createCommanderState()];
+    this.elementalTerrain = [-1, -1];
+    this.groundZones = Array.from({ length: MAX_GROUND_ZONES }, createGroundZone);
+
     this.animTick = 0;
     this.rng = 0x20040518 >>> 0;
+
+    this.pendingRulesMode = DEFAULT_RULES_MODE;
+    this.rulesMode = DEFAULT_RULES_MODE;
+    this._reworkCfg = null;
+    this._customReworkCfg = null;
+    this.commanderSpecOverrides = null;
+    this.experimentalFormationRoleOrders = false;
+    this._prevReload = new WeakMap();
+    this._mageSpawnCounter = [0, 0];
+    this._shieldSpawnCounter = [0, 0];
   }
 
   _emit(type, payload = {}) {
@@ -697,6 +897,143 @@ export class ArcherSim {
     return true;
   }
 
+  setCommander(side, commanderId) {
+    if (side !== 0 && side !== 1) return false;
+    if (commanderId === 'random') {
+      if (side === 1) this.autoRandomEnemyCommander = true;
+      const picked = pickRandomCommanderId(() => this._randUnit(), this.commanders[1 - side]);
+      this.commanders[side] = picked;
+      if (this.commanderState?.[side]) this.commanderState[side].id = picked;
+      return true;
+    }
+    if (commanderId === null || commanderId === '') {
+      if (side === 1) this.autoRandomEnemyCommander = false;
+      this.commanders[side] = null;
+      if (this.commanderState?.[side]) this.commanderState[side].id = null;
+      return true;
+    }
+    if (!getCommanderById(commanderId) || commanderId === this.commanders[1 - side]) return false;
+    if (side === 1) this.autoRandomEnemyCommander = false;
+    this.commanders[side] = commanderId;
+    if (this.commanderState?.[side]) this.commanderState[side].id = commanderId;
+    return true;
+  }
+
+  getCommander(side) {
+    if (side !== 0 && side !== 1) return null;
+    return this.commanders[side] ?? null;
+  }
+
+  setCommanders(left, right) {
+    if (!getCommanderById(left) || !getCommanderById(right) || left === right) return false;
+    this.commanders = [left, right];
+    this.commanderState[0].id = left;
+    this.commanderState[1].id = right;
+    return true;
+  }
+
+  getCommanderName(side) {
+    return getCommanderById(this.getCommander(side))?.name || (side === 0 ? '左席统帅' : '右席统帅');
+  }
+
+  getRoundWinner() {
+    if (this.state === RunState.RoundWin) return 0;
+    if (this.state === RunState.GameOver) return 1;
+    return null;
+  }
+
+  setAutoRandomEnemyCommander(enabled) {
+    this.autoRandomEnemyCommander = Boolean(enabled);
+  }
+
+  getCommanderSkillStatus(side) {
+    return getCommanderSkillStatus(this, side);
+  }
+
+  getCommanderHudState(side) {
+    return getCommanderHudState(this, side);
+  }
+
+  castCommanderSkill(side) {
+    return castCommanderSkill(this, side);
+  }
+
+  setRulesMode(mode, { applyImmediately = false } = {}) {
+    this.pendingRulesMode = normalizeRulesMode(mode);
+    if (applyImmediately && !this._customReworkCfg) {
+      this.rulesMode = this.pendingRulesMode;
+      this._applyRulesConfig(getProductionReworkConfig(this.rulesMode));
+    }
+    return this.pendingRulesMode;
+  }
+
+  setCustomReworkConfig(cfg) {
+    this._customReworkCfg = cfg || null;
+    this._applyRulesConfig(this._customReworkCfg);
+  }
+
+  getRulesMode() {
+    return this.rulesMode;
+  }
+
+  getPendingRulesMode() {
+    return this.pendingRulesMode;
+  }
+
+  _applyRulesConfig(cfg) {
+    this._reworkCfg = cfg || null;
+    this.commanderSpecOverrides = cfg?.commanderSpecOverrides || null;
+    this.experimentalFormationRoleOrders = Boolean(cfg?.formationRoleOrders);
+  }
+
+  _cmdProfile(side) {
+    if (!this._reworkCfg?.commanderProfiles) return null;
+    const cid = this.commanders?.[side];
+    return cid ? (this._reworkCfg.commanderProfiles[cid] || null) : null;
+  }
+
+  _cmdMod(side) {
+    const prof = this._cmdProfile(side);
+    if (prof) return prof;
+    if (!this._reworkCfg?.commanderMods) return null;
+    const cid = this.commanders?.[side];
+    return cid ? (this._reworkCfg.commanderMods[cid] || null) : null;
+  }
+
+  _resolveReworkSubclasses(side) {
+    const prof = this._cmdProfile(side);
+    return {
+      mageClass: prof?.mageClass || 'mixed',
+      shieldClass: prof?.shieldClass || 'mixed',
+    };
+  }
+
+  _applyTrollReworkHp(unit) {
+    if (!this._reworkCfg || !unit || !unit.isTroll || unit._trollHpScaled) return;
+    const side = unit.leftSide ? 0 : 1;
+    const cm = this._cmdMod(side);
+    const tHpMult = (this._reworkCfg.trollHpMult ?? 1) * (cm?.trollHpMult ?? 1);
+    unit._shieldClass = '';
+    if (tHpMult !== 1) {
+      const scaled = Math.max(1, Math.round(unit.maxHp * tHpMult));
+      unit.maxHp = scaled;
+      unit.hp = scaled;
+    }
+    unit._trollHpScaled = true;
+  }
+
+  _roleCost(side, role) {
+    return getCommanderRoleCost(this, side, role, POPULATION_COST[role]);
+  }
+
+  _trainingTime(side, role) {
+    const base = getCommanderTrainingTime(this, side, role, TRAINING_TIME[role]);
+    if (!this._reworkCfg) return base;
+    const cm = this._cmdMod(side);
+    const mult = cm?.trainTimeMult ?? 1;
+    return Math.max(0.3, base * mult);
+  }
+
   setFormation(side, formation) {
     if (formation === 'auto') formation = -1;
     if ((side !== 0 && side !== 1) || !Number.isInteger(formation) || formation < -1 || formation >= Doctrine.Count) return false;
@@ -712,12 +1049,44 @@ export class ArcherSim {
   setManualOrder(side, order) {
     if ((side !== 0 && side !== 1) || !MANUAL_ORDERS.includes(order)) return false;
     this.manualOrder[side] = order;
+    this.roleOrderTimer = 0;
     if (order === 'auto') {
       this.postureTimer[side] = 0;
     } else {
       this._applyManualOrder(side);
     }
     return true;
+  }
+
+  setRoleOrder(side, role, order) {
+    if ((side !== 0 && side !== 1) || !Number.isInteger(role) || role < 0 || role >= ROLE_COUNT ||
+        (order !== -1 && !Object.values(Posture).includes(order))) return false;
+    this.manualRoleOrders[side][role] = order;
+    this.roleOrderTimer = 0;
+    return true;
+  }
+
+  getRolePosture(side, role) {
+    if (role === Role.Shield && this.commanderState[side].holdShieldTimer > 0) return Posture.Guard;
+    const override = this.manualRoleOrders[side][role];
+    if (override >= 0) return override;
+    if (this.manualOrder[side] !== 'auto') return this.posture[side];
+    return this.autoRoleOrders[side][role];
+  }
+
+  _unitPosture(unit) {
+    const side = unit.leftSide ? 0 : 1;
+    if (unit.garrisonSlot >= 0 || unit.gateGuardTimer > 0) return Posture.Guard;
+    if (unit.isTroll) {
+      const override = this.manualRoleOrders[side][Role.Shield];
+      return override >= 0 ? override : Posture.Attack;
+    }
+    return this.getRolePosture(side, unit.role);
+  }
+
+  _isRallyingUnit(unit, side) {
+    return unit.gateGuardTimer <= 0 && !(unit.role === Role.Shield && this.commanderState[side].holdShieldTimer > 0) &&
+      this.rallying[side] && this.manualRoleOrders[side][unit.role] < 0;
   }
 
   _applyManualOrder(side) {
@@ -782,7 +1151,15 @@ export class ArcherSim {
   exportState() {
     const state = {};
     for (const [key, value] of Object.entries(this)) {
-      if (key !== '_onEvent') state[key] = value;
+      if (
+        key === '_onEvent' ||
+        key === '_reworkCfg' ||
+        key === '_customReworkCfg' ||
+        key === 'commanderSpecOverrides' ||
+        key === 'experimentalFormationRoleOrders' ||
+        key === '_prevReload'
+      ) continue;
+      state[key] = value;
     }
     return JSON.parse(JSON.stringify({ version: SAVE_VERSION, state }, (_key, value) => ArrayBuffer.isView(value) ? Array.from(value) : value));
   }
@@ -794,16 +1171,81 @@ export class ArcherSim {
     const next = {};
     try {
       for (const [key, value] of Object.entries(template)) {
-        if (key === '_onEvent' || key === 'sandboxConfig' || key === 'covers') continue;
+        if (
+          key === '_onEvent' ||
+          key === '_reworkCfg' ||
+          key === '_customReworkCfg' ||
+          key === 'commanderSpecOverrides' ||
+          key === 'experimentalFormationRoleOrders' ||
+          key === '_prevReload' ||
+          key === 'rulesMode' ||
+          key === 'pendingRulesMode' ||
+          key === '_mageSpawnCounter' ||
+          key === '_shieldSpawnCounter' ||
+          key === 'sandboxConfig' ||
+          key === 'covers' ||
+          key === 'commanders' ||
+          key === 'autoRandomEnemyCommander' ||
+          key === 'commanderState' ||
+          key === 'groundZones'
+        ) continue;
         if (key === 'roundWins' && !Object.hasOwn(source, key)) continue;
+        if (key === 'elementalTerrain') {
+          next[key] = Object.hasOwn(source, key) ? copySaveValue(source[key], value) : [-1, -1];
+          if (!next[key].every(element => element === -1 || Object.hasOwn(ELEMENTAL_TERRAIN_META, element))) return false;
+          continue;
+        }
+        if (['manualRoleOrders', 'autoRoleOrders', 'roleOrderTimer'].includes(key) && !Object.hasOwn(source, key)) {
+          next[key] = value;
+          continue;
+        }
+        if ((key === 'manualRoleOrders' || key === 'autoRoleOrders') && Array.isArray(source[key]) && source[key].length === 2) {
+          const fillVal = key === 'manualRoleOrders' ? -1 : Posture.Guard;
+          next[key] = copySaveValue(source[key].map((arr) => {
+            if (!Array.isArray(arr)) return arr;
+            const padded = arr.slice(0, ROLE_COUNT);
+            while (padded.length < ROLE_COUNT) padded.push(fillVal);
+            return padded;
+          }), value);
+          continue;
+        }
+        if (key === 'training' && Array.isArray(source[key]) && source[key].length === 2) {
+          next[key] = copySaveValue(source[key].map((arr) => {
+            if (!Array.isArray(arr)) return arr;
+            const padded = arr.slice(0, ROLE_COUNT);
+            while (padded.length < ROLE_COUNT) padded.push({ active: false, remaining: 0.0 });
+            return padded;
+          }), value);
+          continue;
+        }
         if (key === 'terrainProfile' || key === 'airdrop' || key === 'forestSign') {
           next[key] = Object.hasOwn(source, key) ? copySaveValue(source[key], value) : value;
           continue;
         }
+        if (key === 'fieldSpectators') {
+          const spectators = source[key] ?? [];
+          if (!Array.isArray(spectators)) return false;
+          const baseUnit = createUnit();
+          next[key] = spectators.map(unit => copySaveValue({ ...baseUnit, ...unit }, baseUnit));
+          if (!next[key].every(unit => unit.alive && unit.spectating && isOutsideField(unit) &&
+              Number.isInteger(unit.role) && unit.role >= 0 && unit.role < ROLE_COUNT)) return false;
+          continue;
+        }
         if ((key === 'leftTeam' || key === 'rightTeam') && Array.isArray(source[key])) {
+          const baseUnit = createUnit();
           next[key] = copySaveValue(source[key].map(unit => ({
-            riderGrabCooldown: 3, riderGrabSerial: -1, ...unit,
+            ...baseUnit,
+            ...unit,
+            _mageClass: unit._mageClass ?? '',
+            _shieldClass: unit._shieldClass ?? '',
             tornado: { ...createTornadoFlight(), ...unit.tornado, standThrow: { ...createStandThrow(), ...unit.tornado?.standThrow } },
+          })), value);
+          continue;
+        }
+        if (key === 'arrows' && Array.isArray(source[key])) {
+          next[key] = copySaveValue(source[key].map(ar => ({
+            sniper: false, speedMult: 1.0, shooterSerial: 0,
+            fromSpectator: false, laneOffset: 0, laneTarget: 0, laneSpeed: 0, ...ar,
           })), value);
           continue;
         }
@@ -821,6 +1263,40 @@ export class ArcherSim {
         }
         next[key] = copySaveValue(source[key], value);
       }
+      if (Object.hasOwn(source, 'commanders')) {
+        if (!Array.isArray(source.commanders) || source.commanders.length !== 2) return false;
+        next.commanders = source.commanders.map(id => (id === null ? null : getCommanderById(id) ? id : null));
+      } else {
+        next.commanders = ['barton', null];
+      }
+      next.autoRandomEnemyCommander = typeof source.autoRandomEnemyCommander === 'boolean' ? source.autoRandomEnemyCommander : true;
+      if (Array.isArray(source.commanderState) && source.commanderState.length === 2) {
+        const baseCmdState = createCommanderState();
+        next.commanderState = source.commanderState.map((st, idx) => {
+          if (!st || typeof st !== 'object' || Array.isArray(st)) return { ...baseCmdState, id: next.commanders[idx] };
+          const restored = {};
+          for (const k of Object.keys(baseCmdState)) {
+            if (k === 'id') {
+              restored.id = st.id === null ? null : getCommanderById(st.id) ? st.id : next.commanders[idx];
+            } else {
+              restored[k] = Object.hasOwn(st, k) ? copySaveValue(st[k], baseCmdState[k]) : baseCmdState[k];
+            }
+          }
+          restored.weatherRestoreKind = migrateWeatherKind(restored.weatherRestoreKind);
+          return restored;
+        });
+      } else {
+        next.commanderState = [
+          { ...createCommanderState(), id: next.commanders[0] },
+          { ...createCommanderState(), id: next.commanders[1] },
+        ];
+      }
+      if (Array.isArray(source.groundZones) && source.groundZones.length === MAX_GROUND_ZONES) {
+        const baseZone = createGroundZone();
+        next.groundZones = source.groundZones.map(z => copySaveValue({ ...baseZone, ...z }, baseZone));
+      } else {
+        next.groundZones = Array.from({ length: MAX_GROUND_ZONES }, createGroundZone);
+      }
       const drop = next.airdrop;
       if (!['waiting', 'falling', 'landed'].includes(drop.phase) || drop.x < 0 || drop.x >= GAME_WIDTH ||
           !AIRDROP_REWARDS[drop.reward] || ![-1, 0, 1].includes(drop.owner) || drop.progress < 0 || drop.progress > 1) return false;
@@ -836,7 +1312,8 @@ export class ArcherSim {
         index < 4 ? cover : { riseTimer: 0, ...cover },
         index < 4 ? template.covers[index] : { x: 0, hp: 0, maxHp: 0, leftSide: false, isEarthWall: true, ttl: 0, riseTimer: 0 },
       ));
-      if (!Object.hasOwn(DIFFICULTIES, next.difficulty) || !Object.values(RunState).includes(next.state) || !Object.values(WeatherKind).includes(next.weather) || !next.manualOrder.every((order) => MANUAL_ORDERS.includes(order))) return false;
+      next.weather = migrateWeatherKind(next.weather);
+      if (!Object.hasOwn(DIFFICULTIES, next.difficulty) || !Object.values(RunState).includes(next.state) || !WEATHER_KINDS.includes(next.weather) || !next.manualOrder.every((order) => MANUAL_ORDERS.includes(order))) return false;
       // In older saves, only a blue win advanced the round before a run restarted.
       next.roundWins ??= [
         Math.max(0, Math.trunc(next.currentRound) - 1) + Number(next.state === RunState.RoundWin),
@@ -848,15 +1325,31 @@ export class ArcherSim {
         if (!Number.isInteger(next.formation[side]) || next.formation[side] < 0 || next.formation[side] >= Doctrine.Count) return false;
         if (!Number.isInteger(next.recruitCount[side]) || next.recruitCount[side] < 0 || next.recruitCount[side] > RECRUIT_QUEUE_SIZE) return false;
         if (!next.recruitQueue[side].every((role) => Number.isInteger(role) && role >= 0 && role < ROLE_COUNT)) return false;
+        if (!next.manualRoleOrders[side].every((order) => order === -1 || Object.values(Posture).includes(order)) ||
+            !next.autoRoleOrders[side].every((order) => Object.values(Posture).includes(order))) return false;
       }
-      if (![...next.leftTeam, ...next.rightTeam].every((unit) => Number.isInteger(unit.role) && unit.role >= 0 && unit.role < ROLE_COUNT)) return false;
+      if (![...next.leftTeam, ...next.rightTeam].every((unit) => !unit.spectating && Number.isInteger(unit.role) && unit.role >= 0 && unit.role < ROLE_COUNT)) return false;
     } catch {
       return false;
     }
     next.roundGeneration = Math.max(this.roundGeneration, next.roundGeneration) + 1;
     next.terrainVersion = Math.max(this.terrainVersion, next.terrainVersion) + 1;
     next.highScore = Math.max(this.highScore, next.highScore);
+    next.rulesMode = normalizeRulesMode(source.rulesMode);
+    next.pendingRulesMode = normalizeRulesMode(source.pendingRulesMode ?? next.rulesMode);
+    next._mageSpawnCounter = Array.isArray(source._mageSpawnCounter) && source._mageSpawnCounter.length === 2
+      ? source._mageSpawnCounter.map((v) => Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0)
+      : [0, 0];
+    next._shieldSpawnCounter = Array.isArray(source._shieldSpawnCounter) && source._shieldSpawnCounter.length === 2
+      ? source._shieldSpawnCounter.map((v) => Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0)
+      : [0, 0];
     Object.assign(this, next);
+    this._applyRulesConfig(getProductionReworkConfig(this.rulesMode));
+    if (this.commanders[0] && this.commanders[0] === this.commanders[1]) {
+      // A duplicate lineup from an older save needs a fresh round so role and castle bonuses are initialized together.
+      const rematch = this.prepareRematch();
+      this.startRound(rematch?.round ?? this.currentRound, rematch?.commanders ?? this.commanders);
+    }
     return true;
   }
 
@@ -880,16 +1373,17 @@ export class ArcherSim {
     const totalCount = aliveOfRole + (isTraining ? 1 : 0) + queuedOfRole;
     const popMax = Math.floor(this.populationBudget[side] / 4);
     const limit = this._roleLimit(role, popMax);
-    const cost = POPULATION_COST[role];
+    const cost = this._roleCost(side, role);
     const free = this.populationBudget[side] - this._committedPopulation(side);
     const active = this._trainingCount(side);
+    const maxSlots = getCommanderMaxTrainingSlots(this, side, role);
     const atLimit = totalCount >= limit;
     const fighting = !this.paused && this.state === RunState.Fighting && this.castleHp[side] > 0;
     const canStartNow =
       fighting &&
       !atLimit &&
       !isTraining &&
-      active < MAX_SIMULTANEOUS_TRAINING &&
+      active < maxSlots &&
       cost <= free &&
       cost <= this.reservePopulation[side];
     const queueFull = qCount >= RECRUIT_QUEUE_SIZE;
@@ -919,7 +1413,7 @@ export class ArcherSim {
     if (status.canStartNow) {
       this.reservePopulation[side] -= status.cost;
       this.training[side][role].active = true;
-      this.training[side][role].remaining = TRAINING_TIME[role];
+      this.training[side][role].remaining = this._trainingTime(side, role);
       return true;
     }
     if (status.canQueue) {
@@ -937,7 +1431,7 @@ export class ArcherSim {
     this.training[side][role].remaining = 0.0;
     this.reservePopulation[side] = Math.min(
       POOL_CAP,
-      this.reservePopulation[side] + POPULATION_COST[role]
+      this.reservePopulation[side] + this._roleCost(side, role)
     );
     return true;
   }
@@ -985,11 +1479,13 @@ export class ArcherSim {
   _resolveMagicElement(a) {
     const side = a.leftSide ? 0 : 1;
     if (this.magicElementOverride[side] >= 0) return this.magicElementOverride[side];
+    if (this.commanders[side] === 'tesla') return MagicElement.Thunder;
     return a.magicElement ?? MagicElement.Fire;
   }
 
   _hasDebuff(u) {
-    return u.freezeTimer > 0 || u.poisonTicks > 0 || u.burnTicks > 0 || u.slowTimer > 0;
+    return u.freezeTimer > 0 || u.poisonTicks > 0 || u.burnTicks > 0 || u.slowTimer > 0 ||
+      u.iceSlowTimer > 0 || u.attackSlowTimer > 0;
   }
 
   _cleanseUnit(u) {
@@ -997,12 +1493,27 @@ export class ArcherSim {
     u.burnTickTimer = 0.0;
     u.poisonTicks = 0;
     u.poisonTickTimer = 0.0;
+    u.poisonStacks = 0;
+    u.poisonDmg = 0;
     u.slowTimer = 0.0;
+    u.iceSlowTimer = 0.0;
+    u.attackSlowTimer = 0.0;
+    u.absoluteZeroFreeze = false;
     if (u.freezeTimer > 0) {
       u.freezeTimer = 0.0;
       u.freezeImmuneTimer = Math.max(u.freezeImmuneTimer, 1.5);
     }
     u.healFlash = Math.max(u.healFlash, 0.45);
+  }
+
+  _applyIceHit(unit) {
+    unit.iceSlowTimer = 3.0;
+    if (unit.freezeTimer > 0 || unit.freezeImmuneTimer > 0) return;
+    unit.freezeTimer = 3.0;
+    unit.drawing = false;
+    unit.chargeDistance = 0.0;
+    unit.vx = 0.0;
+    this._addPopup(unit.x, this._hitY(unit) - 16.0, '冻结');
   }
 
   setTeamConfig(leftCount, rightCount) {
@@ -1062,8 +1573,8 @@ export class ArcherSim {
     const dir =
       (this.isStrategyActive(0, Strategy.Hurricane) ? 1 : 0) -
       (this.isStrategyActive(1, Strategy.Hurricane) ? 1 : 0);
-    if (dir === 0) return this.wind;
-    return Math.max(-1.0, Math.min(1.0, 0.35 * this.wind + dir * 0.9));
+    const baseWind = dir === 0 ? this.wind : Math.max(-1.0, Math.min(1.0, 0.35 * this.wind + dir * 0.9));
+    return getEffectiveWind(this, baseWind);
   }
 
   getBuffTag() {
@@ -1076,11 +1587,7 @@ export class ArcherSim {
 
   getVisualY(unit) {
     if (unit.role === Role.DragonRider) return unit.flightY - unit.tornado.lift;
-    const lift =
-      unit.blastLiftTimer > 0.0
-        ? Math.sin(Math.PI * Math.min(1.0, unit.blastLiftTimer / (unit.blastLiftDuration || 0.42))) * unit.blastLiftHeight
-        : 0.0;
-    return unit.groundY + unit.laneOffset + unit.tornado.drift - lift - unit.tornado.lift;
+    return unit.groundY + unit.laneOffset + unit.tornado.drift - getUnitBlastLift(unit) - unit.tornado.lift;
   }
 
   getCastleX(left) {
@@ -1183,7 +1690,7 @@ export class ArcherSim {
     const reward = AIRDROP_REWARDS[drop.reward];
     this._addStrategyPoints(side, reward.points);
     this.reservePopulation[side] = Math.min(POOL_CAP, this.reservePopulation[side] + reward.reserve);
-    this._showBanner(`${side === 0 ? '蓝方' : '红方'}夺取空投 · ${reward.name}`, 2.4);
+    this._showBanner(`${this.getCommanderName(side)}夺取空投 · ${reward.name}`, 2.4);
     this._addParticles(drop.x, this.terrainY[clampCol(drop.x)] - 12, 12);
     this.airdrop = { ...createAirdrop(), timer: 28 };
   }
@@ -1290,9 +1797,10 @@ export class ArcherSim {
       const hills = Math.sin(nx * Math.PI * (8 + 2*(kind%3)) + phase * 3) * 7.5
         + Math.sin(nx * Math.PI * 17 - phase * 2) * 3.2;
       if (kind < 5) h += fade * fade * (3 - 2 * fade) * hills;
-      let iy = Math.round(sandboxTerrain === 'flat' ? 242 : h);
+      // Increase the relief of generated profiles while keeping the flat sandbox level.
+      let iy = Math.round(sandboxTerrain === 'flat' ? 242 : 218 + (h - 218) * 1.28);
       if (iy < 140) iy = 140;
-      if (iy > 266) iy = 266;
+      if (iy > 272) iy = 272;
       this.terrainY[x] = iy;
     }
 
@@ -1321,15 +1829,36 @@ export class ArcherSim {
     }
   }
 
-  startRound(roundNum) {
+  prepareRematch() {
+    if (this.state === RunState.Fighting) return null;
+    const winner = this.getRoundWinner();
+    const commanders = this.commanders.slice();
+    if (winner !== null) commanders[1 - winner] = pickRandomCommanderId(() => this._randUnit(), ...commanders);
+    return { round: this.currentRound + 1, winner, previous: this.commanders.slice(), commanders };
+  }
+
+  _forestSignRandom() {
+    return Math.random();
+  }
+
+  startRound(roundNum, commanders = null) {
+    if (this._customReworkCfg) {
+      this._applyRulesConfig(this._customReworkCfg);
+    } else {
+      this.rulesMode = this.pendingRulesMode;
+      this._applyRulesConfig(getProductionReworkConfig(this.rulesMode));
+    }
+    this._mageSpawnCounter = [0, 0];
+    this._shieldSpawnCounter = [0, 0];
     this.currentRound = roundNum;
     this.roundGeneration++;
+    this.fieldSpectators = [];
     this.roundStats = createRoundStats();
     this.airdrop = createAirdrop();
     this.forestSign = createForestSign();
-    if (Math.random() < 0.32) {
-      this.forestSign.dropAt = 14 + Math.random() * 19;
-      this.forestSign.x += (Math.random() < 0.5 ? -1 : 1) * 36;
+    if (this._forestSignRandom() < 0.32) {
+      this.forestSign.dropAt = 14 + this._forestSignRandom() * 19;
+      this.forestSign.x += (this._forestSignRandom() < 0.5 ? -1 : 1) * 36;
     }
     this.actionCooldowns = { volley: 0, fireRain: 0, gust: 0, tornado: 0 };
     this.volleyBuffTimer = 0;
@@ -1362,8 +1891,27 @@ export class ArcherSim {
     this.windTarget = this.wind;
     this.windDriftTimer = 20.0 + this._randUnit() * 5.0;
 
+    if (commanders) {
+      this.commanders = commanders.slice();
+    } else if (this.autoRandomEnemyCommander) {
+      this.commanders[1] = pickRandomCommanderId(() => this._randUnit(), this.commanders[0]);
+    }
+    if (this.commanders[0] && this.commanders[0] === this.commanders[1]) {
+      this.commanders[1] = pickRandomCommanderId(() => this._randUnit(), this.commanders[0]);
+    }
+    this.commanderState[0].id = this.commanders[0];
+    this.commanderState[1].id = this.commanders[1];
+    this.elementalTerrain = this.commanders.map(id => getCommanderById(id)?.startingTerrain ?? -1);
+
     this._deployTeam(this.leftTeam, this.teamConfig[0], true);
     this._deployTeam(this.rightTeam, this.teamConfig[1], false);
+    initRoundCommanders(this);
+    for (let side = 0; side < 2; side++) {
+      this.rallyThreshold[side] = Math.min(
+        this.teamConfig[side],
+        BASE_RALLY_THRESHOLD[this.formation[side]] + (this._nextRand() % 2)
+      );
+    }
     this.battleTime = 0.0;
 
     for (let side = 0; side < 2; side++) {
@@ -1387,6 +1935,12 @@ export class ArcherSim {
       { x: 290, hp: 90, maxHp: 90, leftSide: false },
       { x: 325, hp: 90, maxHp: 90, leftSide: false },
     ];
+    for (let side = 0; side < 2; side++) {
+      if (this.elementalTerrain[side] === MagicElement.Earth) {
+        this.covers.push({ x: ELEMENTAL_TERRAIN_CENTERS[side], hp: 120, maxHp: 120,
+          leftSide: side === 0, isEarthWall: true, ttl: -1, riseTimer: 0 });
+      }
+    }
 
     this.leftCatapult = {
       alive: true,
@@ -1438,9 +1992,10 @@ export class ArcherSim {
   }
 
   _usedPopulation(team) {
+    const side = team === this.leftTeam ? 0 : 1;
     let used = 0;
     for (let i = 0; i < TEAM_SIZE; i++) {
-      if (team[i].alive && !team[i].isTroll) used += POPULATION_COST[team[i].role];
+      if (team[i].alive && !team[i].isTroll) used += this._roleCost(side, team[i].role);
     }
     return used;
   }
@@ -1454,15 +2009,27 @@ export class ArcherSim {
   }
 
   _attackRange(a, direction) {
-    if (a.isTroll) return 28.0;
-    if (a.role !== Role.Bow) return BASE_RANGE[a.role];
-    let range = a.garrisonSlot >= 0 ? WALL_ARCHER_RANGE : BASE_RANGE[a.role];
-    if (a.garrisonSlot < 0 && a.groundY < 225.0) range *= 1.1;
-    const tailwind = this.getBattleWind() * direction;
-    if (tailwind > 0.1) range *= 1.2;
-    else if (tailwind < -0.1) range *= 0.85;
-    if (this.isStrategyActive(a.leftSide ? 0 : 1, Strategy.StrongBow)) range *= 1.25;
-    return range;
+    let base;
+    if (a.isTroll) {
+      base = 28.0;
+    } else {
+      const formRangeMult = getFormationCombatModifiers(this, a).rangeMult;
+      if (a.role !== Role.Bow) {
+        base = BASE_RANGE[a.role] * getAttackRangeMult(this, a, direction) * formRangeMult;
+      } else {
+        let range = a.garrisonSlot >= 0 ? WALL_ARCHER_RANGE : BASE_RANGE[a.role];
+        if (a.garrisonSlot < 0 && a.groundY < 225.0) range *= 1.1;
+        const tailwind = this.getBattleWind() * direction;
+        if (tailwind > 0.1) range *= 1.2;
+        else if (tailwind < -0.1) range *= 0.85;
+        if (this.isStrategyActive(a.leftSide ? 0 : 1, Strategy.StrongBow)) range *= 1.25;
+        base = range * getAttackRangeMult(this, a, direction) * formRangeMult;
+      }
+    }
+    if (this._reworkCfg && (a._bRangeBuffTimer || 0) > 0) {
+      base *= this._reworkCfg.priest.rangeMult;
+    }
+    return base;
   }
 
   _terrainMoveSpeed(a, direction) {
@@ -1470,7 +2037,11 @@ export class ArcherSim {
     const ahead = clampCol(x + direction * 2);
     const slope = this.terrainY[ahead] - this.terrainY[x];
     const speed = (a.isTroll ? 26.0 : MOVE_SPEED[a.role]) * this._moveMultiplier(a);
-    return speed * (slope < 0 ? 0.75 : slope > 0 ? 1.25 : 1.0) / ROAD_STRETCH;
+    let base = speed * (slope < 0 ? 0.75 : slope > 0 ? 1.25 : 1.0) / ROAD_STRETCH;
+    if (this._reworkCfg && (a._bMoveBuffTimer || 0) > 0) {
+      base *= this._reworkCfg.priest.moveSpdMult;
+    }
+    return base;
   }
 
   _closeBowThreat(a, opponents) {
@@ -1524,11 +2095,40 @@ export class ArcherSim {
     if (role === Role.Bow) {
       const roll = this._randUnit();
       if (roll < 0.35) a.arrowElement = ArrowKind.Normal;
-      else if (roll < 0.60) a.arrowElement = ArrowKind.Fire;
-      else if (roll < 0.80) a.arrowElement = ArrowKind.Ice;
-      else a.arrowElement = ArrowKind.Poison;
+      else if (roll < 0.52) a.arrowElement = ArrowKind.Fire;
+      else if (roll < 0.66) a.arrowElement = ArrowKind.Ice;
+      else if (roll < 0.80) a.arrowElement = ArrowKind.Poison;
+      else if (roll < 0.90) a.arrowElement = ArrowKind.Thunder;
+      else if (roll < 0.95) a.arrowElement = ArrowKind.Earth;
+      else a.arrowElement = ArrowKind.Wind;
     } else if (role === Role.Mage) {
       a.magicElement = this._mageElementCounter[side]++ % MAGIC_ELEMENT_COUNT;
+    }
+    onUnitInitialized(this, a);
+    if (this._reworkCfg) {
+      if (role === Role.Priest) {
+        a._mageClass = 'priest';
+        a.protectionCooldown = 999;
+        a.wallCooldown = 999;
+        a.atkBuffCooldown = 999;
+      } else if (role === Role.Warlock) {
+        a._mageClass = 'warlock';
+        a.healCooldown = 999;
+        a.cleanseCooldown = 999;
+        a.protectionCooldown = 999;
+        a.wallCooldown = 999;
+        a.atkBuffCooldown = 999;
+      } else if (role === Role.Infantry) {
+        a._shieldClass = 'infantry';
+      } else if (role === Role.Shield) {
+        a._shieldClass = 'shield';
+      }
+      if (this._reworkCfg.disableShield) {
+        a.protectionHp = 0;
+        a.protectionTimer = 0;
+        a.protectionCooldown = 999;
+      }
+      this._prevReload.set(a, a.reloadTimer || 0);
     }
   }
 
@@ -1557,6 +2157,8 @@ export class ArcherSim {
       this.training[side][r].remaining = 0.0;
     }
     this.posture[side] = Posture.Guard;
+    this.autoRoleOrders[side].fill(Posture.Guard);
+    this.roleOrderTimer = 0;
     this.rallying[side] = true;
     this.postureTimer[side] = 0.0;
     this.rallyThreshold[side] = Math.min(pop, BASE_RALLY_THRESHOLD[style] + (this._nextRand() % 2));
@@ -1585,7 +2187,7 @@ export class ArcherSim {
   _committedPopulation(side) {
     let used = this._usedPopulation(side === 0 ? this.leftTeam : this.rightTeam);
     for (let role = 0; role < ROLE_COUNT; role++) {
-      if (this.training[side][role].active) used += POPULATION_COST[role];
+      if (this.training[side][role].active) used += this._roleCost(side, role);
     }
     return used;
   }
@@ -1597,13 +2199,13 @@ export class ArcherSim {
       if (this.castleHp[side] <= 0) continue;
       this.reservePopulation[side] = Math.min(
         POOL_CAP,
-        this.reservePopulation[side] + POOL_REGEN_RATE * dt
+        this.reservePopulation[side] + POOL_REGEN_RATE * getCommanderPopRegenMult(this, side) * dt
       );
       const team = side === 0 ? this.leftTeam : this.rightTeam;
       const enemy = side === 0 ? this.rightTeam : this.leftTeam;
       let slot = null;
-      const allyCount = [0, 0, 0, 0, 0];
-      const enemyCount = [0, 0, 0, 0, 0];
+      const allyCount = Array(ROLE_COUNT).fill(0);
+      const enemyCount = Array(ROLE_COUNT).fill(0);
       let alive = 0;
       for (let i = 0; i < TEAM_SIZE; i++) {
         if (team[i].alive) {
@@ -1654,7 +2256,7 @@ export class ArcherSim {
       }
 
       const style = this.formation[side];
-      const weights = DOCTRINE_WEIGHTS[style].slice();
+      const weights = getCommanderRoleWeights(this, side, DOCTRINE_WEIGHTS[style].slice()).slice();
       if (enemyCount[4] >= 2) {
         weights[2] = Math.floor((weights[2] * 13) / 10);
         weights[4] = Math.floor((weights[4] * 13) / 10);
@@ -1680,17 +2282,23 @@ export class ArcherSim {
       if (allyCount[0] === 0) weights[0] += 32;
 
       const popMax = Math.floor(this.populationBudget[side] / 4);
+      const maxSlotsCap = Math.max(
+        MAX_SIMULTANEOUS_TRAINING,
+        getCommanderMaxTrainingSlots(this, side, Role.Shield)
+      );
 
       if (!this.autoRecruit[side]) {
-        while (active < MAX_SIMULTANEOUS_TRAINING && free >= 4 && this.reservePopulation[side] >= 4.0) {
+        while (active < maxSlotsCap && free >= 4 && this.reservePopulation[side] >= 4.0) {
           let role = -1;
           let index = -1;
           for (let i = 0; i < this.recruitCount[side]; i++) {
             const candidate = this.recruitQueue[side][i];
+            const cost = this._roleCost(side, candidate);
             if (
+              active < getCommanderMaxTrainingSlots(this, side, candidate) &&
               !this.training[side][candidate].active &&
-              POPULATION_COST[candidate] <= free &&
-              POPULATION_COST[candidate] <= this.reservePopulation[side] &&
+              cost <= free &&
+              cost <= this.reservePopulation[side] &&
               allyCount[candidate] < this._roleLimit(candidate, popMax)
             ) {
               role = candidate;
@@ -1703,24 +2311,26 @@ export class ArcherSim {
             this.recruitQueue[side][i - 1] = this.recruitQueue[side][i];
           }
           this.recruitCount[side]--;
-          this.reservePopulation[side] -= POPULATION_COST[role];
-          free -= POPULATION_COST[role];
+          const cost = this._roleCost(side, role);
+          this.reservePopulation[side] -= cost;
+          free -= cost;
           active++;
           allyCount[role]++;
           this.training[side][role].active = true;
-          this.training[side][role].remaining = TRAINING_TIME[role];
+          this.training[side][role].remaining = this._trainingTime(side, role);
         }
         continue;
       }
 
       const chooseRole = (capacity, pool, counts, idleOnly) => {
-        const eligible = [0, 0, 0, 0, 0];
+        const eligible = Array(ROLE_COUNT).fill(0);
         let total = 0;
         for (let role = 0; role < ROLE_COUNT; role++) {
+          const cost = this._roleCost(side, role);
           if (
-            (idleOnly && this.training[side][role].active) ||
-            POPULATION_COST[role] > capacity ||
-            POPULATION_COST[role] > pool ||
+            (idleOnly && (this.training[side][role].active || active >= getCommanderMaxTrainingSlots(this, side, role))) ||
+            cost > capacity ||
+            cost > pool ||
             counts[role] >= this._roleLimit(role, popMax)
           ) {
             continue;
@@ -1747,23 +2357,26 @@ export class ArcherSim {
           if (role < 0) break;
           this.recruitQueue[side][this.recruitCount[side]++] = role;
           projected[role]++;
-          capacity -= POPULATION_COST[role];
-          pool -= POPULATION_COST[role];
+          const cost = this._roleCost(side, role);
+          capacity -= cost;
+          pool -= cost;
         }
         this.queueReplanTimer[side] = 1.0;
       };
 
       if (this.queueReplanTimer[side] <= 0.0 || this.recruitCount[side] === 0) planQueue();
 
-      while (active < MAX_SIMULTANEOUS_TRAINING && free >= 4 && this.reservePopulation[side] >= 4.0) {
+      while (active < maxSlotsCap && free >= 4 && this.reservePopulation[side] >= 4.0) {
         let role = -1;
         let index = -1;
         for (let i = 0; i < this.recruitCount[side]; i++) {
           const candidate = this.recruitQueue[side][i];
+          const cost = this._roleCost(side, candidate);
           if (
+            active < getCommanderMaxTrainingSlots(this, side, candidate) &&
             !this.training[side][candidate].active &&
-            POPULATION_COST[candidate] <= free &&
-            POPULATION_COST[candidate] <= this.reservePopulation[side] &&
+            cost <= free &&
+            cost <= this.reservePopulation[side] &&
             allyCount[candidate] < this._roleLimit(candidate, popMax)
           ) {
             role = candidate;
@@ -1779,12 +2392,13 @@ export class ArcherSim {
           }
           this.recruitCount[side]--;
         }
-        this.reservePopulation[side] -= POPULATION_COST[role];
-        free -= POPULATION_COST[role];
+        const cost = this._roleCost(side, role);
+        this.reservePopulation[side] -= cost;
+        free -= cost;
         active++;
         allyCount[role]++;
         this.training[side][role].active = true;
-        this.training[side][role].remaining = TRAINING_TIME[role];
+        this.training[side][role].remaining = this._trainingTime(side, role);
       }
 
       if (this.queueReplanTimer[side] <= 0.0 || this.recruitCount[side] === 0) planQueue();
@@ -1831,6 +2445,27 @@ export class ArcherSim {
         }
       }
 
+      if (this.commanders[side]) {
+        const prevPosture = this.posture[side];
+        const prevRallying = this.rallying[side];
+        const macro = evaluateCommanderMacroAI(this, side, dt);
+        if (!anyMobile) {
+          this.rallying[side] = true;
+          this.posture[side] = Posture.Guard;
+          this.postureTimer[side] = 0.0;
+        } else {
+          this.posture[side] = macro.order;
+          this.rallying[side] = macro.order === Posture.Guard;
+          this.postureTimer[side] = 0.0;
+        }
+        if (this.posture[side] !== prevPosture || this.rallying[side] !== prevRallying) {
+          this._updateRoleOrders(side);
+        }
+        this.shieldPreviouslyPresent[side] = shield;
+        this.enemyPreviouslyDiving[side] = diving;
+        continue;
+      }
+
       if (!anyMobile) {
         this.rallying[side] = true;
         this.posture[side] = Posture.Guard;
@@ -1866,23 +2501,175 @@ export class ArcherSim {
       this.shieldPreviouslyPresent[side] = shield;
       this.enemyPreviouslyDiving[side] = diving;
     }
+
+    this.roleOrderTimer -= dt;
+    if (this.roleOrderTimer <= 0) {
+      this.roleOrderTimer = 0.75;
+      this._updateRoleOrders(0);
+      this._updateRoleOrders(1);
+    }
+  }
+
+  _updateRoleOrders(side) {
+    const orders = this.autoRoleOrders[side];
+    orders.fill(this.posture[side]);
+    if (this.manualOrder[side] !== 'auto' || this.battleTime >= FEVER_TIME + 60) return;
+
+    const team = side === 0 ? this.leftTeam : this.rightTeam;
+    const enemies = side === 0 ? this.rightTeam : this.leftTeam;
+    const direction = side === 0 ? 1 : -1;
+    const gate = this.getCastleX(side === 0) * direction;
+    const front = Array(ROLE_COUNT).fill(-Infinity);
+    const count = Array(ROLE_COUNT).fill(0);
+    const wounded = Array(ROLE_COUNT).fill(0);
+    let enemyFront = Infinity;
+    let enemyAir = false;
+    let marked = false;
+    let trollFront = -Infinity;
+    const formationOrders = this.experimentalFormationRoleOrders && this.battleTime < FEVER_TIME;
+
+    for (const unit of enemies) {
+      if (!unit.alive || unit.garrisonSlot >= 0) continue;
+      if (unit.role === Role.DragonRider) enemyAir = true;
+      else enemyFront = Math.min(enemyFront, unit.x * direction);
+      if (formationOrders && unit.markKind === MARK_KIND.HuoquBreak && unit.markTimer > 0) marked = true;
+    }
+    for (const unit of team) {
+      if (!unit.alive || unit.garrisonSlot >= 0 || unit.gateGuardTimer > 0) continue;
+      if (unit.isTroll) {
+        if (formationOrders) trollFront = Math.max(trollFront, unit.x * direction);
+        continue;
+      }
+      front[unit.role] = Math.max(front[unit.role], unit.x * direction);
+      count[unit.role]++;
+      if (unit.hp < unit.maxHp * 0.4) wounded[unit.role]++;
+    }
+
+    // Before the rally ends, only the screen and interceptors respond immediately to threats.
+    if (enemyFront - gate < 82) {
+      orders[Role.Shield] = Posture.Attack;
+      orders[Role.Infantry] = Posture.Attack;
+      orders[Role.Cavalry] = Posture.Attack;
+    }
+    if (enemyAir) orders[Role.DragonRider] = Posture.Attack;
+    if (this.rallying[side]) return;
+
+    if (this.posture[side] === Posture.Retreat) {
+      orders[Role.Shield] = Posture.Guard;
+      orders[Role.Infantry] = Posture.Guard;
+      orders[Role.Cavalry] = Posture.Guard;
+    }
+    const shieldFront = front[Role.Shield];
+    const covered = (role) => shieldFront >= front[role] + 8 && shieldFront <= front[role] + 65;
+    for (const role of [Role.Bow, Role.Mage, Role.Priest]) {
+      if (!count[role]) continue;
+      const distance = enemyFront - front[role];
+      if (!covered(role) && (Math.abs(distance) < 34 || (Math.abs(distance) < 62 && wounded[role] * 2 > count[role]))) {
+        orders[role] = Posture.Retreat;
+      }
+      else if (this.posture[side] === Posture.Attack && covered(role) && distance >= 0 && distance <= BASE_RANGE[role] * 0.8) {
+        orders[role] = Posture.Guard;
+      }
+    }
+
+    const commander = this.getCommander(side);
+    const st = this.commanderState[side];
+    const cavDistance = enemyFront - front[Role.Cavalry];
+    if (st.redHornTimer > 0 || st.blitzTimer > 0 || st.huoquWindowTimer > 0 || st.bloodRageTimer > 0) {
+      orders[Role.Cavalry] = Posture.Attack;
+    } else if (cavDistance > 16 && cavDistance < 85 && wounded[Role.Cavalry] * 2 > count[Role.Cavalry]) {
+      orders[Role.Cavalry] = Posture.Retreat;
+    } else if (commander === 'temur' && this.getBattleWind() * direction < -0.15 && cavDistance > 25 && cavDistance < 80) {
+      orders[Role.Cavalry] = Posture.Guard;
+    } else if (commander === 'huoqu' && count[Role.Bow] && front[Role.Cavalry] - front[Role.Bow] > 65 && cavDistance > 24 && cavDistance < 90) {
+      orders[Role.Cavalry] = Posture.Guard;
+    }
+    if (st.dormant && enemyFront - gate > 82) orders[Role.Shield] = Posture.Guard;
+    if (st.holdShieldTimer > 0) orders[Role.Shield] = Posture.Guard;
+    if (!enemyAir && Math.abs(enemyFront - front[Role.DragonRider]) < 75 &&
+        wounded[Role.DragonRider] * 2 > count[Role.DragonRider]) orders[Role.DragonRider] = Posture.Retreat;
+    if (formationOrders && Number.isFinite(enemyFront) && enemyFront - gate >= 82) {
+      applyCommanderFormationRoleOrders(commander, { orders, front, count, wounded, enemyFront, st, trollFront, marked });
+    }
+  }
+
+  _unitRallyTargetX(a, side) {
+    if (this.manualOrder[side] === 'auto' && this.commanders[side]) {
+      const st = this.commanderState[side];
+      if (st && typeof st.aiRallyX === 'number' && Number.isFinite(st.aiRallyX)) {
+        const dir = side === 0 ? 1 : -1;
+        const offset = RALLY_X[a.role] - 70.0;
+        return Math.max(44.0, Math.min(GAME_WIDTH - 44.0, st.aiRallyX + dir * offset));
+      }
+    }
+    return a.targetX;
   }
 
   _updateRallyPosition(a, isLeft, dt, retreat) {
     if (a.garrisonSlot >= 0) return;
-    const target = retreat ? (isLeft ? 57.0 : 343.0) : a.targetX;
+    const side = isLeft ? 0 : 1;
+    const target = retreat ? (isLeft ? 57.0 : 343.0) : this._unitRallyTargetX(a, side);
     const distance = target - a.x;
     const oldX = a.x;
     if (Math.abs(distance) > 1.0) {
       const direction = distance > 0.0 ? 1 : -1;
       const speed = this._terrainMoveSpeed(a, direction) * (retreat ? 1.15 : 1.0);
-      a.x += direction * Math.min(Math.abs(distance), speed * dt);
+      this._moveGroundUnit(a, a.x + direction * Math.min(Math.abs(distance), speed * dt));
       a.facing = direction;
     }
     a.vx = (a.x - oldX) / Math.max(0.001, dt);
     a.groundY = this._unitGroundY(a);
     a.walkPhase += Math.abs(a.vx) * dt * 0.42;
-    if (retreat) a.drawing = false;
+    if (retreat) {
+      a.drawing = false;
+      a.chargeDistance = 0;
+    }
+  }
+
+  _earthWallBetween(fromX, toX, clearance = 0) {
+    const distance = Math.abs(toX - fromX);
+    if (distance === 0) return null;
+    const direction = Math.sign(toX - fromX);
+    let nearest = null;
+    let nearestDistance = distance + EARTH_WALL_HALF_WIDTH + clearance;
+    for (const wall of this.covers) {
+      if (!wall.isEarthWall || wall.hp <= 0) continue;
+      const offset = (wall.x - fromX) * direction;
+      // A wall that rose around a unit lets it step out on its own side.
+      if (offset > 0 && offset <= nearestDistance) {
+        nearest = wall;
+        nearestDistance = offset;
+      }
+    }
+    return nearest;
+  }
+
+  _moveGroundUnit(unit, toX) {
+    const clearance = unit.isTroll ? 6 : unit.role === Role.Cavalry ? 4 : 3;
+    const wall = this._earthWallBetween(unit.x, toX, clearance);
+    if (!wall) {
+      unit.x = toX;
+      return null;
+    }
+    const direction = Math.sign(toX - unit.x);
+    const stopX = wall.x - direction * (EARTH_WALL_HALF_WIDTH + clearance);
+    unit.x = direction > 0 ? Math.max(unit.x, stopX) : Math.min(unit.x, stopX);
+    if (unit.chargeDistance >= 32) this._addPopup(unit.x, this._hitY(unit) - 14, '冲锋受阻');
+    unit.chargeDistance = 0;
+    return wall;
+  }
+
+  _attackEarthWall(unit, wall) {
+    if (unit.reloadTimer > 0) return;
+    const damage = this._unitAttackDamage(unit, unit.isTroll ? 18 : BASE_DAMAGE[unit.role]);
+    const y = this.terrainY[clampCol(wall.x)] - 12;
+    this._damageObject(wall, damage, wall.leftSide === unit.leftSide ? null : unit.leftSide ? 0 : 1, wall.x, y);
+    unit.effectX = wall.x;
+    unit.effectY = y;
+    unit.attackFlash = 0.24;
+    unit.reloadTimer = ATTACK_INTERVAL[unit.role];
+    this._emit('element_impact', { element: MagicElement.Earth, x: wall.x, y, laneOffset: unit.laneOffset });
+    if (wall.hp === 0) this._addPopup(wall.x, y - 15, '土墙崩塌！');
   }
 
   _scaledDamage(base) {
@@ -1894,7 +2681,7 @@ export class ArcherSim {
     this.strategyPoints[side] = Math.min(100.0, this.strategyPoints[side] + points);
   }
 
-  _activateStrategy(side, strategy) {
+  _activateStrategy(side, strategy, isCopied = false) {
     const index = strategy;
     if (!this.getStrategyStatus(side, index).canCast) return false;
     if (strategy === Strategy.SummonTroll && !this._summonTroll(side)) return false;
@@ -1917,7 +2704,9 @@ export class ArcherSim {
       const team = side === 0 ? this.leftTeam : this.rightTeam;
       for (let i = 0; i < TEAM_SIZE; i++) {
         if (team[i].alive && team[i].protectionTimer > 0.0 && team[i].protectionHp > 0) {
-          team[i].protectionHp = Math.min(50, team[i].protectionHp * 2);
+          const cap = Math.round(50 * getShieldValueMult(this, team[i]));
+          team[i].protectionHp = Math.min(cap, Math.round(team[i].protectionHp * 2));
+          if (!team[i].shieldSource) team[i].shieldSource = SHIELD_SOURCE.Mage;
         }
       }
     }
@@ -1940,10 +2729,11 @@ export class ArcherSim {
       this._emit('charge_shout', { side, mass: true });
       this.sfxChargeShoutCd = Math.max(this.sfxChargeShoutCd, 2.2);
     }
+    onStrategyCast(this, side, strategy, isCopied);
     return true;
   }
 
-  _attackRate(a) {
+  _attackRate(a, againstCastle = false) {
     const side = a.leftSide ? 0 : 1;
     let rate = 1.0;
     if (a.role === Role.Bow && this.isStrategyActive(side, Strategy.StrongBow)) rate *= 1.3;
@@ -1951,8 +2741,13 @@ export class ArcherSim {
       rate *= 1 + (this.castleLevel[side] - 1) * 0.12;
       if (this.isStrategyActive(side, Strategy.Fortify)) rate *= 1.25;
     }
-    if (a.slowTimer > 0.0) rate *= 0.7;
+    if (this.commanderState[side].bloodRageTimer <= 0) {
+      if (a.slowTimer > 0.0) rate *= 0.7;
+      if (a.attackSlowTimer > 0.0) rate *= 0.65;
+    }
     if (this.weather === WeatherKind.Snow) rate *= SNOW_ATTACK_RATE_MULT;
+    rate *= getAttackRateMult(this, a, againstCastle);
+    rate *= getFormationCombatModifiers(this, a).attackRateMult;
     return rate;
   }
 
@@ -1961,12 +2756,18 @@ export class ArcherSim {
     let rate = this.isStrategyActive(side, Strategy.AllAttack) ? 1.2 : 1.0;
     if (a.role === Role.Cavalry && this.isStrategyActive(side, Strategy.IronCavalry)) rate *= 1.4;
     if (a.role === Role.DragonRider && this.isStrategyActive(side, Strategy.AirControl)) rate *= 1.3;
-    if (a.slowTimer > 0.0) rate *= 0.5;
-    if (this.weather === WeatherKind.Fog) rate *= FOG_MOVE_SPEED_MULT;
+    const slowImmune = this.commanderState?.[side]?.id === 'ares' && this.commanderState[side].bloodRageTimer > 0;
+    if ((a.slowTimer > 0.0 || a.iceSlowTimer > 0.0) && !slowImmune) rate *= 0.5;
+    const enemySide = 1 - side;
+    if (!slowImmune && a.role !== Role.DragonRider && a.garrisonSlot < 0 && !a.tornado.lift &&
+        this.elementalTerrain[enemySide] === MagicElement.Ice &&
+        Math.abs(a.x - ELEMENTAL_TERRAIN_CENTERS[enemySide]) <= ELEMENTAL_TERRAIN_RADIUS) rate *= 0.65;
+    rate *= getMoveSpeedMult(this, a);
+    rate *= getFormationCombatModifiers(this, a).moveSpeedMult;
     return rate;
   }
 
-  _unitAttackDamage(a, base, charge = false) {
+  _unitAttackDamage(a, base, charge = false, target = null, opts = {}) {
     const side = a.leftSide ? 0 : 1;
     let multiplier = this.isStrategyActive(side, Strategy.AllAttack) ? 1.2 : 1.0;
     multiplier *= 1 + (a.level - 1) * LEVEL_ATTACK_BONUS;
@@ -1985,6 +2786,14 @@ export class ArcherSim {
     if (a.atkBuffTimer > 0.0) {
       multiplier *= 1.35;
     }
+    multiplier *= getDamageOutgoingMult(this, a, target, { charge, ...opts });
+    const formMod = getFormationCombatModifiers(this, a);
+    multiplier *= formMod.outgoingDmgMult;
+    const isRanged = Boolean(opts.arrow || a.role === Role.Bow || a.role === Role.Mage || a.role === Role.Priest);
+    const isMelee = !isRanged && (a.role === Role.Shield || a.role === Role.Cavalry || a.role === Role.Infantry);
+    if (isRanged) multiplier *= formMod.rangedDmgMult;
+    if (isMelee) multiplier *= formMod.meleeDmgMult;
+    if (charge) multiplier *= formMod.chargeDmgMult;
     return Math.max(1, Math.round(base * multiplier));
   }
 
@@ -2003,7 +2812,7 @@ export class ArcherSim {
     const spawnX = isLeft ? 74.0 : GAME_WIDTH - 74.0;
     this._initializeUnit(slot, Role.Shield, isLeft, spawnX);
     slot.isTroll = true;
-    const trollHp = this._unitMaxHp(UNIT_HP[Role.Shield] * 5, side);
+    const trollHp = this._unitMaxHp(450, side);
     slot.hp = trollHp;
     slot.maxHp = trollHp;
     slot.laneOffset = 0;
@@ -2012,24 +2821,26 @@ export class ArcherSim {
     slot.trollRockCooldown = 0.8;
     slot.trollGrabCooldown = 1.2;
     slot.trollRegenTimer = 1.0;
+    this._applyTrollReworkHp(slot);
     this._addPopup(slot.x, slot.groundY - 40.0, '巨魔降临');
     return true;
   }
 
   _launchUnitToCastle(victim, fromLeft, highArc = false) {
     if (victim.thrownToCastle || victim.garrisonSlot >= 0 || victim.tornado.lift > 0) return;
-    if (this._tryThrowToStands(victim, 8, true)) return;
+    if (this._tryThrowToStands(victim, true)) return;
     const castleX = fromLeft ? 355.0 : 45.0;
     const dist = Math.abs(castleX - victim.x);
-    const flightTime = Math.max(0.9, dist / (highArc ? 100 : 115) + 0.4);
+    const distMult = getTrollThrowDistanceMult(this, fromLeft);
+    const flightTime = Math.max(0.75, dist / ((highArc ? 100 : 115) * distMult) + 0.35);
     victim.knockbackVelocity = (castleX - victim.x) / flightTime;
     victim.knockbackTimer = flightTime;
     victim.knockbackRecovery = flightTime + 0.45;
     victim.blastLiftDuration = flightTime;
     victim.blastLiftTimer = flightTime;
     victim.blastLiftHeight = Math.min(
-      highArc ? 82.0 : 68.0,
-      (highArc ? 32.0 : 24.0) + dist * (highArc ? 0.28 : 0.24)
+      highArc ? 86.0 : 72.0,
+      ((highArc ? 32.0 : 24.0) + dist * (highArc ? 0.28 : 0.24)) * Math.min(1.2, distMult)
     );
     victim.thrownToCastle = true;
     victim.thrownFromLeft = fromLeft;
@@ -2038,16 +2849,33 @@ export class ArcherSim {
   }
 
   _shieldRecoil(a) {
-    if (a.isTroll) return 0.25;
-    return a.role === Role.Shield && this.isStrategyActive(a.leftSide ? 0 : 1, Strategy.IronWall)
-      ? 0.4
-      : 1.0;
+    const base = a.isTroll
+      ? 0.25
+      : a.role === Role.Shield && this.isStrategyActive(a.leftSide ? 0 : 1, Strategy.IronWall)
+        ? 0.4
+        : 1.0;
+    const kbResist = getFormationCombatModifiers(this, a).kbResist;
+    const infMult = this._reworkCfg && (a.role === Role.Infantry || a._shieldClass === 'infantry') ? (this._reworkCfg.infantry?.recoilMult ?? 1) : 1;
+    return base * getShieldRecoilMult(this, a) * Math.max(0.1, 1.0 - kbResist) * infMult;
+  }
+
+  _bracesCharge(_target, _attacker) {
+    return false;
+  }
+
+  _trollRegenAmount(_unit) {
+    return 14;
+  }
+
+  _shieldElementalArrowTicks(_target, _ticks) {
+    return 0;
   }
 
   _breathRadius(a) {
     return (
       DRAGON_BREATH_RADIUS *
-      (this.isStrategyActive(a.leftSide ? 0 : 1, Strategy.DragonRage) ? 1.2 : 1.0)
+      (this.isStrategyActive(a.leftSide ? 0 : 1, Strategy.DragonRage) ? 1.2 : 1.0) *
+      getBreathRadiusMult(this, a)
     );
   }
 
@@ -2057,7 +2885,7 @@ export class ArcherSim {
     let shooters = 0;
     for (let i = 0; i < TEAM_SIZE && shooters < 4; i++) {
       const a = team[i];
-      if (!a.alive || a.role !== Role.Bow || (a.garrisonSlot < 0 && this.posture[side] === Posture.Retreat)) {
+      if (!a.alive || a.role !== Role.Bow || this._unitPosture(a) === Posture.Retreat) {
         continue;
       }
       const target = this._chooseTarget(a, enemy, false);
@@ -2078,9 +2906,11 @@ export class ArcherSim {
       const kind = this._resolveArrowKind(a, false);
       const innateFireBonus =
         kind === ArrowKind.Fire && !this.isStrategyActive(side, Strategy.FireArrow) ? 1.25 : 1.0;
-      const damage = Math.max(1, Math.round(this._unitAttackDamage(a, base) * innateFireBonus));
-      this._spawnArrow(side === 0, kind, x, y, vx - 5.0, vy - 3.0, false, damage);
-      this._spawnArrow(side === 0, kind, x, y, vx + 5.0, vy + 3.0, false, damage);
+      const damage = Math.max(1, Math.round(this._unitAttackDamage(a, base, false, target, { arrow: true }) * innateFireBonus));
+      const ar1 = this._spawnArrow(side === 0, kind, x, y, vx - 5.0, vy - 3.0, false, damage);
+      if (ar1) ar1.shooterSerial = a.spawnSerial;
+      const ar2 = this._spawnArrow(side === 0, kind, x, y, vx + 5.0, vy + 3.0, false, damage);
+      if (ar2) ar2.shooterSerial = a.spawnSerial;
       shooters++;
     }
     if (shooters > 0) {
@@ -2094,14 +2924,14 @@ export class ArcherSim {
     let best = null;
     let clusterSize = 0;
     let bestScore = 0;
-    if (this.posture[side] === Posture.Retreat) return { target: null, clusterSize: 0 };
 
     for (let i = 0; i < TEAM_SIZE; i++) {
       const target = enemy[i];
       if (!target.alive || target.garrisonSlot >= 0 || target.role === Role.DragonRider) continue;
       let inRange = false;
       for (let j = 0; j < TEAM_SIZE; j++) {
-        if (team[j].alive && team[j].role === Role.Mage && Math.abs(team[j].x - target.x) <= THUNDER_RANGE) {
+        if (team[j].alive && team[j].role === Role.Mage && this._unitPosture(team[j]) !== Posture.Retreat &&
+            Math.abs(team[j].x - target.x) <= THUNDER_RANGE) {
           inRange = true;
           break;
         }
@@ -2138,6 +2968,7 @@ export class ArcherSim {
     this.thunderFlash[side] = 0.35;
     const enemy = side === 0 ? this.rightTeam : this.leftTeam;
     const struck = new Uint8Array(TEAM_SIZE);
+    const struckUnits = [];
 
     for (let hit = 0; hit < THUNDER_MAX_TARGETS; hit++) {
       let nearest = -1;
@@ -2156,7 +2987,9 @@ export class ArcherSim {
       const a = enemy[nearest];
       this._damageUnit(a, THUNDER_DAMAGE, side === 0, true, false);
       if (a.alive) a.reloadTimer = Math.max(a.reloadTimer, 0.6);
+      struckUnits.push(a);
     }
+    onThunderBoltHits(this, side, struckUnits, THUNDER_DAMAGE);
     const y = this.terrainY[clampCol(x)] - 3.0;
     this._spawnBlast(x, y, THUNDER_RADIUS);
     this._emit('thunder', { side, x, y, radius: THUNDER_RADIUS });
@@ -2223,8 +3056,8 @@ export class ArcherSim {
       }
       this.strategyThinkTimer[side] = 0.75;
 
-      const ally = [0, 0, 0, 0, 0];
-      const foe = [0, 0, 0, 0, 0];
+      const ally = Array(ROLE_COUNT).fill(0);
+      const foe = Array(ROLE_COUNT).fill(0);
       let injured = 0;
       let nearby = 0;
       let mobile = 0;
@@ -2308,7 +3141,7 @@ export class ArcherSim {
         const targets = side === 0 ? this.rightTeam : this.leftTeam;
         for (let i = 0; i < TEAM_SIZE && readyBows < 4; i++) {
           const a = team[i];
-          if (!a.alive || a.role !== Role.Bow || (a.garrisonSlot < 0 && this.posture[side] === Posture.Retreat)) {
+          if (!a.alive || a.role !== Role.Bow || this._unitPosture(a) === Posture.Retreat) {
             continue;
           }
           const target = this._chooseTarget(a, targets, false);
@@ -2343,7 +3176,9 @@ export class ArcherSim {
       if (canSummon) score[troll] = (saveForTroll ? 79 : 43) + Math.min(12, groundFoes * 2);
 
       const style = this.formation[side];
-      for (const s of PREFERRED_STRATEGIES[style]) {
+      const cmdPreferred = getPreferredStrategies(this, side);
+      const preferredList = cmdPreferred && cmdPreferred.length > 0 ? cmdPreferred : PREFERRED_STRATEGIES[style];
+      for (const s of preferredList) {
         if (score[s] > 0) score[s] += DOCTRINE_PREFERENCE[style];
       }
 
@@ -2416,9 +3251,9 @@ export class ArcherSim {
     }
   }
 
-  _chooseTarget(a, opponents, regroup) {
+  _chooseTarget(a, opponents, regroup, groundOnly = false) {
     const side = a.leftSide ? 0 : 1;
-    const ironCavalry = a.role === Role.Cavalry && this.isStrategyActive(side, Strategy.IronCavalry);
+    const ironCavalry = a.role === Role.Cavalry && isCavalryIgnoringShields(this, a);
     const isBow = a.role === Role.Bow;
     const isDragon = a.role === Role.DragonRider;
     const volleyFormation = isBow && this.formation[side] === Doctrine.Volley;
@@ -2440,7 +3275,7 @@ export class ArcherSim {
       }
     }
 
-    if (isDragon) {
+    if (isDragon && !groundOnly) {
       for (let i = 0; i < TEAM_SIZE; i++) {
         if (opponents[i].alive && opponents[i].garrisonSlot < 0 && opponents[i].role === Role.DragonRider) {
           enemyDragon = true;
@@ -2469,10 +3304,11 @@ export class ArcherSim {
     for (let i = 0; i < TEAM_SIZE; i++) {
       const t = opponents[i];
       if (!t.alive || t.garrisonSlot >= 0) continue;
-      if (t.tornado.lift > 0 && (a.isTroll || a.role === Role.Shield || a.role === Role.Cavalry)) continue;
+      if (t.tornado.lift > 0 && (a.isTroll || a.role === Role.Shield || a.role === Role.Cavalry || a.role === Role.Infantry)) continue;
       const airborne = t.role === Role.DragonRider;
+      if (groundOnly && airborne) continue;
       if (isDragon && enemyDragon && !airborne) continue;
-      if ((airborne || t.garrisonSlot >= 0) && (a.role === Role.Shield || a.role === Role.Cavalry)) {
+      if ((airborne || t.garrisonSlot >= 0) && (a.role === Role.Shield || a.role === Role.Cavalry || a.role === Role.Infantry)) {
         continue;
       }
       if (t.garrisonSlot >= 0 && a.role === Role.DragonRider) continue;
@@ -2482,6 +3318,7 @@ export class ArcherSim {
 
       const distance = Math.abs(t.x - a.x);
       const bowRange = t.x >= a.x ? bowRangeRight : bowRangeLeft;
+      if (a.spectating && (isOutsideField(t) || distance > (isBow ? bowRange : this._attackRange(a, t.x >= a.x ? 1 : -1)))) continue;
       let cost = distance;
       if (isBow && distance > bowRange) cost += 240.0;
       if (volleyFormation && distance <= bowRange) {
@@ -2502,6 +3339,7 @@ export class ArcherSim {
       if (this.manualOrder[side] === 'focus') {
         cost += (t.hp / Math.max(1, t.maxHp)) * 100;
       }
+      cost += getCommanderTargetPriorityOffset(this, a, t);
       if (isDragon) {
         if (t.role === Role.Cavalry || t.role === Role.Mage) cost -= 75.0;
         if (t.role === Role.Bow) cost += 24.0;
@@ -2558,8 +3396,9 @@ export class ArcherSim {
     }
     this.reservePopulation[side] = Math.min(
       POOL_CAP,
-      this.reservePopulation[side] + POPULATION_COST[unit.role] / 2.0
+      this.reservePopulation[side] + this._roleCost(side, unit.role) / 2.0
     );
+    onUnitDeath(this, unit, creditEnemy ? 1 - side : -1);
     this._emit('unit_die', {
       side,
       role: unit.role,
@@ -2582,34 +3421,106 @@ export class ArcherSim {
     return actualDamage;
   }
 
-  _healUnit(unit, amount) {
-    const healed = Math.min(amount, unit.maxHp - unit.hp);
+  _healUnit(unit, amount, healer = null) {
+    if (amount <= 0) return;
+    const formHealMult = healer
+      ? getFormationCombatModifiers(this, healer).healMult
+      : getFormationCombatModifiers(this, unit).healMult;
+    const scaled = Math.max(1, Math.round(amount * getHealAmountMult(this, healer, unit) * formHealMult));
+    const healed = Math.min(scaled, unit.maxHp - unit.hp);
     if (healed <= 0) return;
     unit.hp += healed;
     this.roundStats[unit.leftSide ? 0 : 1].healing += healed;
     this._combatNumber(unit, healed, 'heal');
   }
 
-  _damageUnit(t, damage, fromLeft, magic, arrow, headshot = false, creditKill = true) {
+  _damageUnit(t, damage, fromLeft, magic, arrow, headshot = false, creditKill = true, attacker = null) {
     if (!t.alive || t.garrisonSlot >= 0) return;
+    if (this._reworkCfg) {
+      if (this._reworkCfg.disableShield) {
+        t.protectionHp = 0;
+        t.protectionTimer = 0;
+      }
+      let scaledDamage = damage;
+      const attrSide = attacker && attacker.role >= 0 && attacker.role < ROLE_COUNT
+        ? (attacker.leftSide ? 0 : 1)
+        : (arrow && creditKill ? (fromLeft ? 0 : 1) : -1);
+      const cc = this._reworkCfg.counters;
+      if (!magic) {
+        if (t.role === Role.Cavalry) {
+          scaledDamage *= cc.cavalryPhysVulnFix;
+          if (arrow && (t.chargeDistance || 0) > 8) scaledDamage *= cc.cavalryChargeArrowMult;
+        }
+        if (t.role === Role.Infantry || (t.role === Role.Shield && !t.isTroll && t._shieldClass === 'infantry')) {
+          if (attacker?.role === Role.DragonRider && this._reworkCfg.infantry) {
+            scaledDamage *= this._reworkCfg.infantry.vsAoeDragonMult;
+          }
+        } else if (arrow && t.role === Role.Shield) {
+          scaledDamage *= cc.shieldArrowMult;
+        }
+        if (arrow && t.role === Role.DragonRider) scaledDamage *= cc.bowVsDragonMult;
+        if (arrow && (t.role === Role.Warlock || t.role === Role.Priest)) scaledDamage *= cc.bowVsWarlockPriestMult;
+        if (!arrow && attacker?.role === Role.Cavalry &&
+            (t.role === Role.Bow || t.role === Role.Warlock || t.role === Role.Priest)) {
+          scaledDamage *= cc.cavalryVsBacklineMult;
+        }
+        if (!arrow && (attacker?.role === Role.Infantry || (attacker?.role === Role.Shield && !attacker.isTroll && attacker._shieldClass === 'infantry')) &&
+            this._reworkCfg.infantry && t.role === Role.Cavalry) {
+          scaledDamage *= this._reworkCfg.infantry.vsCavalryMult;
+        }
+      } else {
+        if (t.role === Role.Infantry || (t.role === Role.Shield && !t.isTroll && t._shieldClass === 'infantry')) {
+          scaledDamage *= (this._reworkCfg.infantry?.vsAoeDragonMult ?? 1.0);
+        } else if (t.role === Role.Shield) {
+          scaledDamage *= cc.magicVsShieldMult;
+        }
+        if (t.role === Role.Bow) scaledDamage *= cc.magicVsBowMult;
+        if (t.role === Role.Cavalry) scaledDamage *= cc.magicVsCavalryMult;
+      }
+      const atkCm = attrSide >= 0 ? this._cmdMod(attrSide) : null;
+      if (atkCm?.outgoingDmgMult) scaledDamage *= atkCm.outgoingDmgMult;
+      const defCm = this._cmdMod(t.leftSide ? 0 : 1);
+      if (defCm?.incomingDmgMult) scaledDamage *= defCm.incomingDmgMult;
+
+      if (magic && t.role === Role.DragonRider) {
+        const mDmg = Math.max(1, Math.round(scaledDamage * cc.magicVsDragonDirectMult));
+        const actual = Math.min(t.hp, mDmg);
+        t.hp -= actual;
+        if (creditKill) this.roundStats[t.leftSide ? 1 : 0].damage += actual;
+        this._combatNumber(t, actual, 'magic');
+        t.hurtFlash = 0.22;
+        this._addParticles(t.x, this._hitY(t), 3);
+        if (fromLeft) this._addScore(t.hp > 0 ? 15 : 50);
+        if (t.hp === 0) {
+          if (!onBeforeUnitDeath(this, t)) {
+            this._loseUnit(t, creditKill);
+            this._addPopup(t.x, this._hitY(t) - 14.0, '击杀!');
+          }
+        }
+        if (this.sfxHitCd <= 0.0) {
+          this._emit('hit', { x: t.x, y: this._hitY(t), damage: mDmg, magic: true, arrow: false });
+          this.sfxHitCd = 0.11;
+        }
+        return;
+      }
+      damage = scaledDamage;
+    }
     let dmg = this._scaledDamage(damage);
     if (t.isTroll && arrow && !magic) {
       dmg = Math.max(1, Math.round(dmg * 0.55));
     }
 
-    if (
-      arrow &&
-      !magic &&
-      t.role === Role.Shield &&
-      this.isStrategyActive(t.leftSide ? 0 : 1, Strategy.IronWall) &&
-      this._randUnit() < 0.9
-    ) {
-      t.blockFlash = 0.2;
-      if (this.sfxHitCd <= 0.0) {
-        this._emit('shield_block', { x: t.x, y: this._hitY(t), laneOffset: t.laneOffset, facing: t.facing, ironWall: true });
-        this.sfxHitCd = 0.12;
+    if (arrow && !magic && t.role === Role.Shield) {
+      const blockChance = getShieldArrowBlockChance(this, t);
+      if (blockChance > 0 && this._randUnit() < blockChance) {
+        t.blockFlash = 0.2;
+        onShieldBlockArrow(this, t);
+        if (this.sfxHitCd <= 0.0) {
+          this._emit('shield_block', { x: t.x, y: this._hitY(t), laneOffset: t.laneOffset, facing: t.facing, ironWall: true });
+          this.sfxHitCd = 0.12;
+        }
+        return;
       }
-      return;
     }
 
     if (magic) {
@@ -2621,7 +3532,7 @@ export class ArcherSim {
       if (t.role === Role.Shield) {
         if (arrow) {
           dmg =
-            this.posture[t.leftSide ? 0 : 1] === Posture.Guard
+            this._unitPosture(t) === Posture.Guard
               ? Math.floor(dmg / 4)
               : Math.floor((dmg * 2) / 5);
         } else {
@@ -2629,24 +3540,42 @@ export class ArcherSim {
         }
       }
       if (t.role === Role.Cavalry) dmg = Math.floor((dmg * 6) / 5);
-      if (arrow && t.role === Role.Mage) dmg = Math.floor((dmg * 3) / 2);
+      if (arrow && (t.role === Role.Mage || t.role === Role.Priest)) dmg = Math.floor((dmg * 3) / 2);
       if (t.role === Role.DragonRider) dmg = Math.max(1, dmg - 2);
     }
 
-    if (arrow && t.role === Role.Shield) t.blockFlash = 0.2;
+    if (arrow && t.role === Role.Shield) {
+      t.blockFlash = 0.2;
+      onShieldBlockArrow(this, t);
+    }
     if (arrow && t.role === Role.Shield && this.sfxHitCd <= 0.0) {
       this._emit('shield_block', { x: t.x, y: this._hitY(t), laneOffset: t.laneOffset, facing: t.facing, ironWall: false });
       this.sfxHitCd = 0.12;
     }
 
-    dmg = Math.max(1, dmg);
+    const formMod = getFormationCombatModifiers(this, t);
+    let formIncoming = formMod.incomingDmgMult;
+    if (arrow && !magic && formMod.rangedDr > 0) formIncoming *= Math.max(0.25, 1.0 - formMod.rangedDr);
+    if (magic && formMod.magicDr > 0) formIncoming *= Math.max(0.25, 1.0 - formMod.magicDr);
+    if (!arrow && !magic && attacker && attacker.role === Role.Cavalry && formMod.chargeDr > 0) {
+      formIncoming *= Math.max(0.25, 1.0 - formMod.chargeDr);
+    }
+    dmg = Math.max(1, Math.round(dmg * getDamageIncomingMult(this, t, { magic, arrow, fromLeft }) * formIncoming));
     if (t.protectionTimer > 0 && t.protectionHp > 0) {
       const absorbed = Math.min(dmg, t.protectionHp);
       t.protectionHp -= absorbed;
       dmg -= absorbed;
       this._combatNumber(t, absorbed, 'shield');
       this._addParticles(t.x, this._hitY(t), 2);
-      if (dmg === 0) return;
+      if (t.protectionHp <= 0) {
+        t.protectionHp = 0;
+        t.protectionTimer = 0;
+        onShieldBrokenByDamage(this, t, fromLeft ? 0 : 1);
+      }
+      if (dmg === 0) {
+        if (!magic && !arrow && attacker) onMeleeDamageTaken(this, t, attacker, damage);
+        return;
+      }
     }
 
     const actualDamage = Math.min(t.hp, dmg);
@@ -2658,8 +3587,14 @@ export class ArcherSim {
     if (fromLeft) this._addScore(t.hp > 0 ? 15 : headshot ? 100 : 50);
 
     if (t.hp === 0) {
-      this._loseUnit(t, creditKill);
-      this._addPopup(t.x, this._hitY(t) - 14.0, '击杀!');
+      if (!onBeforeUnitDeath(this, t)) {
+        this._loseUnit(t, creditKill);
+        this._addPopup(t.x, this._hitY(t) - 14.0, '击杀!');
+      }
+    }
+
+    if (!magic && !arrow && attacker) {
+      onMeleeDamageTaken(this, t, attacker, damage);
     }
 
     if (this.sfxHitCd <= 0.0) {
@@ -2674,10 +3609,13 @@ export class ArcherSim {
     }
   }
 
-  _computeShotFor(a, aimCastle = false) {
+  _computeShotFor(a, aimCastle = false, sniperOverride = false, fixedTarget = null) {
+    const opponents = a.leftSide ? this.rightTeam : this.leftTeam;
     const target = aimCastle
       ? null
-      : this._chooseTarget(a, a.leftSide ? this.rightTeam : this.leftTeam, false);
+      : fixedTarget ?? (sniperOverride
+        ? pickRobinSniperTarget(this, a, opponents)
+        : this._chooseTarget(a, opponents, false));
     a.aimingAir = Boolean(target && (target.role === Role.DragonRider || target.garrisonSlot >= 0 || target.tornado.lift > 0));
     const targetX = target ? target.x : this.getCastleX(!a.leftSide);
     const targetY = target
@@ -2686,14 +3624,16 @@ export class ArcherSim {
     const delta = targetX - a.x;
     a.facing = delta >= 0 ? 1 : -1;
 
-    let time = Math.max(0.31, Math.min(2.1, Math.abs(delta) / 140.0 + 0.42));
+    const speedMult = getArrowSpeedMult(this, a);
+    const shotY = this._bowShotY(a);
+    let time = Math.max(0.31, Math.min(2.1, Math.abs(delta) / (140.0 * speedMult) + 0.42 / speedMult));
     if (a.aimingAir) {
-      time = Math.max(0.3, Math.min(0.85, Math.abs(delta) / 280.0 + 0.28));
+      time = Math.max(0.3, Math.min(0.85, Math.abs(delta) / (280.0 * speedMult) + 0.28 / speedMult));
     }
     if (!a.aimingAir && Math.abs(delta) > 25.0) {
       for (let step = 1; step < 10; step++) {
         const f = step / 10.0;
-        const lineY = (a.groundY - 15.0) * (1.0 - f) + targetY * f;
+          const lineY = shotY * (1.0 - f) + targetY * f;
         const required = lineY - this.terrainY[clampCol(a.x + delta * f)] + 5.0;
         if (required > 0) {
           time = Math.max(time, Math.sqrt((2.0 * required) / (GRAVITY * f * (1.0 - f))));
@@ -2727,13 +3667,14 @@ export class ArcherSim {
       ty = predicted;
     }
 
-    const vx =
-      (tx - a.x - (a.aimingAir ? 0.0 : a.facing * 5.0) - 0.5 * this.getBattleWind() * WIND_ACCELERATION * time * time) /
-      time;
-    const vy = (ty - (a.groundY - 15.0) - 0.5 * GRAVITY * time * time) / time;
+    const windComp = sniperOverride ? 0.0 : 0.5 * this.getBattleWind() * WIND_ACCELERATION * time * time;
+    const vx = (tx - a.x - (a.aimingAir || a.spectating ? 0.0 : a.facing * 5.0) - windComp) / time;
+    const vy = (ty - shotY - 0.5 * GRAVITY * time * time) / time;
     a.facing = vx >= 0 ? 1 : -1;
     a.aimDeg = Math.atan2(-vy, Math.abs(vx)) * 57.29578;
     a.aimSpeed = Math.hypot(vx, vy);
+    a.aimTime = time;
+    return target;
   }
 
   _damageCastle(fromLeft, damage, creditAttack = true) {
@@ -2744,6 +3685,7 @@ export class ArcherSim {
       dmg = Math.max(1, Math.floor((dmg * 60 + 50) / 100));
     }
     dmg = Math.max(1, Math.round(dmg * (1 - (this.castleLevel[side] - 1) * 0.08)));
+    dmg = Math.max(1, Math.round(dmg * getCastleDamageIncomingMult(this, side)));
     const actualDamage = Math.min(this.castleHp[side], dmg);
     this.castleHp[side] -= actualDamage;
     if (creditAttack) this.roundStats[1 - side].damage += actualDamage;
@@ -2792,42 +3734,74 @@ export class ArcherSim {
     const role = a.role;
     const range = this._attackRange(a, a.facing);
     const speed = this._terrainMoveSpeed(a, a.facing);
+    const side = isLeft ? 0 : 1;
     const oldX = a.x;
-    if (distance > range) {
-      a.x = Math.max(10.0, Math.min(390.0, a.x + a.facing * speed * dt));
-      a.drawing = false;
+    const melee = role === Role.Shield || role === Role.Cavalry || role === Role.Infantry;
+    const wallInWay = melee ? this._earthWallBetween(a.x, x) : null;
+    let contactedWall = null;
+    if (distance > range || wallInWay) {
+      let stepSpeed = speed;
+      if (
+        this.manualOrder[side] === 'auto' &&
+        this.manualRoleOrders[side][a.role] < 0 &&
+        this.commanders[side]
+      ) {
+        const moveDecision = getUnitTacticalMoveDecision(this, a);
+        if (moveDecision.targetLaneOffset != null && distance >= 14.0) {
+          a.laneOffset = Math.max(
+            -14.0,
+            Math.min(14.0, a.laneOffset + (moveDecision.targetLaneOffset - a.laneOffset) * Math.min(1.0, dt * 3.0))
+          );
+        }
+        if (moveDecision.hold) {
+          stepSpeed = 0.0;
+        } else if (typeof moveDecision.speedMult === 'number' && moveDecision.speedMult !== 1.0) {
+          stepSpeed *= Math.max(0.0, Math.min(1.25, moveDecision.speedMult));
+        }
+      }
+      if (stepSpeed > 0.0) {
+        contactedWall = this._moveGroundUnit(a, Math.max(10.0, Math.min(390.0, a.x + a.facing * stepSpeed * dt)));
+        a.drawing = false;
+      }
     }
     a.vx = (a.x - oldX) / Math.max(0.001, dt);
     a.groundY = this._unitGroundY(a);
     a.walkPhase += Math.abs(a.vx) * dt * 0.42;
+    if (melee && (wallInWay || contactedWall)) {
+      if (contactedWall) this._attackEarthWall(a, contactedWall);
+      return;
+    }
     if (Math.abs(x - a.x) > range) return;
 
+    const extraCastleRate = Math.max(0, this._attackRate(a, true) - this._attackRate(a, false));
+    if (extraCastleRate > 0) a.reloadTimer -= dt * extraCastleRate;
     if (a.role === Role.Bow) {
       if (!a.drawing && a.reloadTimer <= 0.0) {
         a.drawing = true;
         a.drawTimer = 0.0;
         this._computeShotFor(a, true);
       } else if (a.drawing) {
-        a.drawTimer += dt * this._attackRate(a);
+        a.drawTimer += dt * this._attackRate(a, true);
         if (a.drawTimer >= a.drawDuration) {
-          this._computeShotFor(a, true);
-          this._fireFrom(a, false);
+          this._fireFrom(a, false, true);
           a.drawing = false;
           a.reloadTimer = Math.max(0.1, ATTACK_INTERVAL[role] - a.drawDuration);
         }
       }
-    } else if (a.reloadTimer <= 0.0) {
-      const damage = this._unitAttackDamage(a, a.isTroll ? 28 : BASE_DAMAGE[role]);
-      this._damageCastle(isLeft, damage);
-      a.effectX = x;
-      a.effectY = this.terrainY[clampCol(x)] - 15.0;
-      if (a.isTroll) {
-        a.attackFlash = 0.48;
-        a.reloadTimer = 1.2;
-        this._emit('explosion', { x: a.effectX, y: a.effectY, radius: 18 });
-      } else {
-        a.attackFlash = 0.24;
-        a.reloadTimer = ATTACK_INTERVAL[role];
+    } else {
+      if (a.reloadTimer <= 0.0) {
+        const damage = this._unitAttackDamage(a, a.isTroll ? 28 : BASE_DAMAGE[role], false, null, { againstCastle: true });
+        this._damageCastle(isLeft, damage);
+        a.effectX = x;
+        a.effectY = this.terrainY[clampCol(x)] - 15.0;
+        if (a.isTroll) {
+          a.attackFlash = 0.48;
+          a.reloadTimer = 1.2;
+          this._emit('explosion', { x: a.effectX, y: a.effectY, radius: 18 });
+        } else {
+          a.attackFlash = 0.24;
+          a.reloadTimer = ATTACK_INTERVAL[role];
+        }
       }
     }
   }
@@ -2846,9 +3820,17 @@ export class ArcherSim {
         ar.y = y;
         ar.vx = vx;
         ar.vy = vy;
-        return;
+        ar.sniper = false;
+        ar.speedMult = 1.0;
+        ar.shooterSerial = 0;
+        ar.fromSpectator = false;
+        ar.laneOffset = 0;
+        ar.laneTarget = 0;
+        ar.laneSpeed = 0;
+        return ar;
       }
     }
+    return null;
   }
 
   _addStuckArrow(tipX, tipY, vx, vy) {
@@ -2899,17 +3881,24 @@ export class ArcherSim {
     this._emit('crater', { x: cx, y: cy, radius });
   }
 
-  _fireFrom(a, forceFireArrow) {
-    if (!a.alive || (!a.aimingAir && this._closeBowThreat(a, a.leftSide ? this.rightTeam : this.leftTeam))) {
-      return;
-    }
+  _bowShotY(a) {
+    return (a.spectating && a.tornado.standThrow.standBlend === 1 ? a.tornado.standThrow.y : a.groundY) - 15.0;
+  }
+
+  _fireFrom(a, forceFireArrow, aimCastle = false, fixedTarget = null) {
+    if (!a.alive || this._attackRate(a) <= 0 || this._unitPosture(a) === Posture.Retreat) return;
+    let target = this._computeShotFor(a, aimCastle, false, fixedTarget);
+    if (!a.spectating && !a.aimingAir && this._closeBowThreat(a, a.leftSide ? this.rightTeam : this.leftTeam)) return;
+    const side = a.leftSide ? 0 : 1;
+    const baseKind = this._resolveArrowKind(a, forceFireArrow);
+    const mods = resolveBowShotModifiers(this, a, baseKind);
+    if (mods.sniper) target = this._computeShotFor(a, aimCastle, true, fixedTarget);
     const rad = a.aimDeg * 0.01745329;
-    const sx = a.x + (a.aimingAir ? 0.0 : a.facing * 5.0);
-    const sy = a.groundY - 15.0;
+    const sx = a.x + (a.aimingAir || a.spectating ? 0.0 : a.facing * 5.0);
+    const sy = this._bowShotY(a);
     const vx = a.facing * a.aimSpeed * Math.cos(rad);
     const vy = -a.aimSpeed * Math.sin(rad);
-    const side = a.leftSide ? 0 : 1;
-    const kind = this._resolveArrowKind(a, forceFireArrow);
+    const kind = mods.kind;
     const innateFireBonus =
       kind === ArrowKind.Fire && !this.isStrategyActive(side, Strategy.FireArrow) ? 1.25 : 1.0;
     const damage = Math.max(
@@ -2917,13 +3906,29 @@ export class ArcherSim {
       Math.round(
         this._unitAttackDamage(
           a,
-          a.garrisonSlot >= 0 ? WALL_ARCHER_DAMAGE : BASE_DAMAGE[Role.Bow]
-        ) * innateFireBonus
+          a.garrisonSlot >= 0 ? WALL_ARCHER_DAMAGE : BASE_DAMAGE[Role.Bow],
+          false,
+          target,
+          { arrow: true, againstCastle: aimCastle }
+        ) *
+          innateFireBonus *
+          mods.damageMult
       )
     );
-    this._spawnArrow(a.leftSide, kind, sx, sy, vx, vy, false, damage);
+    const ar = this._spawnArrow(a.leftSide, kind, sx, sy, vx, vy, false, damage);
+    if (ar) {
+      ar.sniper = mods.sniper;
+      ar.speedMult = mods.speedMult;
+      ar.shooterSerial = a.spawnSerial;
+      if (a.spectating) {
+        ar.fromSpectator = true;
+        ar.laneOffset = a.laneOffset;
+        ar.laneTarget = a.effectLaneOffset;
+        ar.laneSpeed = (ar.laneTarget - ar.laneOffset) / a.aimTime;
+      }
+    }
     if (this.sfxReleaseCd <= 0.0) {
-      this._emit('arrow_release', { side, kind, x: sx, y: sy });
+      this._emit('arrow_release', { side, kind, x: sx, y: sy, laneOffset: a.spectating ? a.laneOffset : undefined });
       this.sfxReleaseCd = 0.11;
     }
   }
@@ -2954,7 +3959,6 @@ export class ArcherSim {
       ) {
         continue;
       }
-      this._computeShotFor(a, false);
       this._fireFrom(a, true);
       a.drawing = false;
       a.reloadTimer = 1.0 + this._randUnit() * 1.4;
@@ -3001,9 +4005,11 @@ export class ArcherSim {
   }
 
   _spawnTornado(vortex, x, vx, life, summoned = false) {
+    const lifeMult = summoned ? 1 : (this._reworkCfg?.naturalTornadoLifeMult ?? 1);
+    const scaledLife = life * lifeMult;
     Object.assign(vortex, {
       active: true, summoned, x, vx, radius: TORNADO_RADIUS,
-      life, maxLife: life, dmgTimer: 0.2, phase: this._randUnit() * Math.PI * 2,
+      life: scaledLife, maxLife: scaledLife, dmgTimer: 0.2, phase: this._randUnit() * Math.PI * 2,
     });
     this._emit('gust_shift', { windTarget: vx > 0 ? 0.9 : -0.9 });
   }
@@ -3062,16 +4068,16 @@ export class ArcherSim {
     }
   }
 
-  _updateDragonRider(a, opponents, isLeft, regroup, dt) {
+  _updateDragonRider(a, opponents, isLeft, regroup, dt, order) {
     a.riderGrabCooldown = Math.max(0, a.riderGrabCooldown - dt);
     const side = isLeft ? 0 : 1;
-    const guarding = this.posture[side] === Posture.Guard;
-    const retreating = this.posture[side] === Posture.Retreat;
+    const guarding = order === Posture.Guard;
+    const retreating = order === Posture.Retreat;
     if (a.flightPhase === FlightPhase.GrabDive || a.flightPhase === FlightPhase.GrabCarry) {
       this._updateRiderGrab(a, opponents, guarding || retreating, dt);
       return;
     }
-    let target = this._chooseTarget(a, opponents, regroup);
+    let target = this._chooseTarget(a, opponents, regroup, a.forcedDive);
     const airTarget = Boolean(target && target.role === Role.DragonRider);
     if (airTarget && this.isStrategyActive(side, Strategy.AirControl)) {
       a.reloadTimer -= dt * 0.3;
@@ -3102,21 +4108,25 @@ export class ArcherSim {
     if (a.flightPhase === FlightPhase.Cruise) {
       const oldX = a.x;
       const range = airTarget ? DRAGON_AIR_RANGE : BASE_RANGE[Role.DragonRider];
-      if (retreating || (guarding && this.rallying[side] && !airTarget)) {
+      if (retreating || (guarding && this._isRallyingUnit(a, side) && !airTarget)) {
         const destination = retreating ? (isLeft ? 74.0 : 326.0) : a.targetX;
         const direction = destination >= a.x ? 1.0 : -1.0;
         const speed = dragonSpeed * (retreating ? 1.15 : 1.0) + direction * windVelocity;
         a.x += direction * Math.min(Math.abs(destination - a.x), speed * dt);
         a.facing = direction >= 0.0 ? 1 : -1;
-      } else if ((!guarding || airTarget) && distance > range) {
+      } else if (!guarding && distance > range) {
         const velocity = a.facing * dragonSpeed + windVelocity;
+        a.x = Math.max(42.0, Math.min(358.0, a.x + velocity * dt));
+      } else if (!guarding && airTarget && distance < DRAGON_AIR_STANDOFF) {
+        const away = dx > 0.0 ? -1.0 : dx < 0.0 ? 1.0 : (isLeft ? -1.0 : 1.0);
+        const velocity = away * dragonSpeed * 0.7 + windVelocity;
         a.x = Math.max(42.0, Math.min(358.0, a.x + velocity * dt));
       }
       a.vx = (a.x - oldX) / Math.max(0.001, dt);
       a.groundY = this._unitGroundY(a);
       a.flightY += Math.max(-65.0 * dt, Math.min(65.0 * dt, cruiseY - a.flightY));
-      if (!guarding && !retreating && Math.abs(targetX - a.x) <= range && a.reloadTimer <= 0.0 && !airTarget) {
-        if (a.riderGrabCooldown === 0 && target && this._dragonCanGrab(target) && Math.abs(target.x - a.x) <= 60) {
+      if (!retreating && (!guarding || target) && Math.abs(targetX - a.x) <= range && a.reloadTimer <= 0.0 && !airTarget) {
+        if (!guarding && a.riderGrabCooldown === 0 && target && this._dragonCanGrab(target) && Math.abs(target.x - a.x) <= 60) {
           a.flightPhase = FlightPhase.GrabDive;
           a.flightTimer = 2;
           a.riderGrabSerial = target.spawnSerial;
@@ -3130,14 +4140,14 @@ export class ArcherSim {
       }
     } else {
       a.vx = 0.0;
-      if ((airTarget || guarding || retreating) && a.flightPhase !== FlightPhase.Climb) {
+      if (!a.forcedDive && (airTarget || retreating) && a.flightPhase === FlightPhase.Dive) {
         a.flightPhase = FlightPhase.Climb;
         a.flightTimer = 0.6;
         a.flightStartY = a.flightY;
       }
       a.flightTimer -= dt;
       if (a.flightPhase === FlightPhase.Dive) {
-        const fraction = Math.max(0.0, Math.min(1.0, 1.0 - a.flightTimer / 0.6));
+        const fraction = Math.max(0.0, Math.min(1.0, 1.0 - a.flightTimer / (a.forcedDive ? 0.45 : 0.6)));
         a.flightY = a.flightStartY + (a.flightTargetY - a.flightStartY) * fraction;
         if (a.flightTimer <= 0.0) {
           a.flightPhase = FlightPhase.Breath;
@@ -3152,6 +4162,7 @@ export class ArcherSim {
               : this.terrainY[clampCol(impactX)] - 20.0;
           a.effectX = impactX;
           a.effectY = impactY;
+          a.effectLaneOffset = target && Math.abs(impactX - targetX) < 1.0 ? target.laneOffset + target.tornado.drift : 0;
           a.attackFlash = 0.8;
           const breathDamage = Math.floor(
             (this._unitAttackDamage(a, BASE_DAMAGE[4]) * damagePercent + 50) / 100
@@ -3163,7 +4174,11 @@ export class ArcherSim {
             if (!victim.alive || victim.role === Role.DragonRider || Math.abs(victim.x - impactX) > radius) {
               continue;
             }
-            this._damageUnit(victim, breathDamage, isLeft, false, false);
+            const victimDmg = Math.floor(
+              (this._unitAttackDamage(a, BASE_DAMAGE[4], false, victim) * damagePercent + 50) / 100
+            );
+            this._damageUnit(victim, victimDmg, isLeft, false, false, false, true, a);
+            onDragonDiveHit(this, a, victim, impactX);
             if (victim.alive && victim.garrisonSlot < 0 && !victim.thrownToCastle) {
               const offset = victim.x - impactX;
               const direction =
@@ -3176,15 +4191,22 @@ export class ArcherSim {
               victim.blastLiftDuration = 0.42;
               victim.blastLiftTimer = 0.42;
               victim.blastLiftHeight = 8.0 + 8.0 * strength;
+              victim.trollRamLift = false;
               victim.drawing = false;
               victim.chargeDistance = 0.0;
             }
           }
+          onDragonDiveHit(this, a, null, impactX);
+          a.forcedDive = false;
+          a.forcedDiveMark = false;
           if (Math.abs(impactX - this.getCastleX(!isLeft)) <= radius) {
-            this._damageCastle(isLeft, breathDamage);
+            const castleDmg = Math.floor(
+              (this._unitAttackDamage(a, BASE_DAMAGE[4], false, null, { againstCastle: true }) * damagePercent + 50) / 100
+            );
+            this._damageCastle(isLeft, castleDmg);
           }
           this._spawnBlast(impactX, this.terrainY[clampCol(impactX)] - 3.0, radius);
-          this._emit('dragon_fire', { side, rider: true, x: impactX, y: impactY, radius });
+          this._emit('dragon_fire', { side, rider: true, x: impactX, y: impactY, laneOffset: a.effectLaneOffset, radius });
         }
       } else if (a.flightPhase === FlightPhase.Breath) {
         if (a.flightTimer <= 0.0) {
@@ -3205,12 +4227,27 @@ export class ArcherSim {
     if (!retreating && airTarget && Math.abs(target.x - a.x) <= DRAGON_AIR_RANGE && a.reloadTimer <= 0.0) {
       a.effectX = target.x;
       a.effectY = this._hitY(target);
-      a.attackFlash = 0.32;
+      a.effectLaneOffset = target.laneOffset + target.tornado.drift;
+      a.attackFlash = 0.55;
       const airDamage = Math.floor(
-        (this._unitAttackDamage(a, DRAGON_AIR_DAMAGE) * damagePercent + 50) / 100
+        (this._unitAttackDamage(a, DRAGON_AIR_DAMAGE, false, target) * damagePercent + 50) / 100
       );
-      this._damageUnit(target, airDamage, isLeft, false, false);
+      const previousHp = target.hp;
+      this._damageUnit(target, airDamage, isLeft, false, false, false, true, a);
+      onBasicAttackHit(this, a, target, Math.max(0, previousHp - target.hp));
+      this._emit('dragon_fire', {
+        side,
+        rider: true,
+        air: true,
+        x: target.x,
+        y: a.effectY,
+        laneOffset: a.effectLaneOffset,
+        radius: 14,
+      });
       a.reloadTimer = ATTACK_INTERVAL[4];
+      if (!target.alive) {
+        onDragonAirKill(this, a);
+      }
     }
   }
 
@@ -3278,6 +4315,10 @@ export class ArcherSim {
           a.poisonTickTimer += 1.0;
           this._damageUnit(a, a.poisonDmg || 2, !isLeft, false, false);
         }
+        if (a.poisonTicks === 0) {
+          a.poisonStacks = 0;
+          a.poisonDmg = 0;
+        }
         if (!a.alive) continue;
       }
 
@@ -3285,7 +4326,9 @@ export class ArcherSim {
       a.healFlash = Math.max(0.0, a.healFlash - dt);
       a.blockFlash = Math.max(0.0, a.blockFlash - dt);
       a.deployDust = Math.max(0.0, a.deployDust - dt);
+      const wasLaunched = a.blastLiftTimer > 0 || isOutsideField(a);
       a.blastLiftTimer = Math.max(0.0, a.blastLiftTimer - dt);
+      if (a.blastLiftTimer === 0) a.trollRamLift = false;
       a.protectionTimer = Math.max(0.0, a.protectionTimer - dt);
       if (a.protectionTimer <= 0.0) a.protectionHp = 0;
       a.attackFlash = Math.max(0.0, a.attackFlash - dt);
@@ -3295,22 +4338,40 @@ export class ArcherSim {
       a.healLockout = Math.max(0.0, a.healLockout - dt);
       a.freezeImmuneTimer = Math.max(0.0, a.freezeImmuneTimer - dt);
       a.slowTimer = Math.max(0.0, a.slowTimer - dt);
+      if (a.freezeTimer <= 0.0) a.iceSlowTimer = Math.max(0.0, a.iceSlowTimer - dt);
+      a.attackSlowTimer = Math.max(0.0, a.attackSlowTimer - dt);
       a.atkBuffTimer = Math.max(0.0, a.atkBuffTimer - dt);
       a.atkBuffFlash = Math.max(0.0, a.atkBuffFlash - dt);
       a.atkBuffCooldown = Math.max(0.0, a.atkBuffCooldown - dt);
       if (a.tornado.lift > 0) continue;
+      if (wasLaunched && a.blastLiftTimer <= 0 && a.knockbackTimer <= 0 && isOutsideField(a)) {
+        this._leaveField(a);
+        continue;
+      }
 
       if (a.freezeTimer > 0.0) {
         a.freezeTimer = Math.max(0.0, a.freezeTimer - dt);
-        if (a.freezeTimer <= 0.0) a.freezeImmuneTimer = 1.5;
+        if (a.freezeTimer <= 0.0) {
+          a.freezeImmuneTimer = 1.5;
+          a.absoluteZeroFreeze = false;
+          if (a.iceSlowTimer > 0) this._emit('ice_thaw', { x: a.x, y: this._hitY(a), laneOffset: a.laneOffset });
+        }
         a.vx = 0.0;
         a.drawing = false;
         a.chargeDistance = 0.0;
-        if (!a.thrownToCastle) continue;
+        if (!a.thrownToCastle && !(wasLaunched && a.knockbackTimer > 0)) continue;
       }
 
-      const guarding = !a.isTroll && this.posture[side] === Posture.Guard;
-      const retreating = !a.isTroll && this.posture[side] === Posture.Retreat && a.garrisonSlot < 0;
+      if (a.paralyzeTimer > 0.0) {
+        a.vx = 0.0;
+        a.drawing = false;
+        a.chargeDistance = 0.0;
+        if (!a.thrownToCastle && !(wasLaunched && a.knockbackTimer > 0)) continue;
+      }
+
+      const order = this._unitPosture(a);
+      const guarding = order === Posture.Guard;
+      const retreating = order === Posture.Retreat;
       if (a.isTroll) {
         a.trollRockCooldown = Math.max(0.0, a.trollRockCooldown - dt);
         a.trollGrabCooldown = Math.max(0.0, a.trollGrabCooldown - dt);
@@ -3318,7 +4379,7 @@ export class ArcherSim {
         if (a.trollRegenTimer <= 0.0) {
           a.trollRegenTimer = 1.0;
           if (a.hp < a.maxHp) {
-            this._healUnit(a, 14);
+            this._healUnit(a, this._trollRegenAmount(a));
             a.healFlash = 0.22;
           }
         }
@@ -3327,22 +4388,34 @@ export class ArcherSim {
       a.wardCooldown = Math.max(0.0, a.wardCooldown - skillStep);
 
       if (a.role === Role.DragonRider) {
-        this._updateDragonRider(a, opponents, isLeft, regroup, dt);
+        this._updateDragonRider(a, opponents, isLeft, regroup, dt, order);
         continue;
       }
 
       if (a.knockbackTimer > 0.0) {
         const oldX = a.x;
         const step = Math.min(dt, a.knockbackTimer);
-        a.x = Math.max(42.0, Math.min(358.0, a.x + a.knockbackVelocity * step));
+        const landingX = a.x + a.knockbackVelocity * step;
+        const nextX = wasLaunched ? landingX : Math.max(42, Math.min(358, landingX));
+        if (getUnitBlastLift(a) >= EARTH_WALL_HEIGHT) a.x = nextX;
+        else if (this._moveGroundUnit(a, nextX)) {
+          a.knockbackTimer = 0;
+          a.blastLiftTimer = 0;
+          a.thrownToCastle = false;
+        }
         a.vx = (a.x - oldX) / Math.max(0.001, dt);
         a.groundY = this._unitGroundY(a);
         a.knockbackTimer = Math.max(0.0, a.knockbackTimer - dt);
+        if (wasLaunched && a.knockbackTimer === 0 && a.blastLiftTimer === 0 && isOutsideField(a)) {
+          this._leaveField(a);
+          continue;
+        }
         if (a.knockbackTimer <= 0.0 && a.thrownToCastle) {
           a.thrownToCastle = false;
           if (Math.abs(a.x - this.getCastleX(isLeft)) <= 24.0) {
             this._damageCastle(a.thrownFromLeft, 6);
             this._damageUnit(a, 8, a.thrownFromLeft, false, false);
+            onTrollThrowHitCastle(this, a.thrownFromLeft, a.x);
             this._addPopup(a.x, a.groundY - 28.0, '撞城!');
             this._addParticles(a.x, a.groundY - 12.0, 10);
             this._emit('explosion', { x: a.x, y: a.groundY - 12.0, radius: 14 });
@@ -3358,11 +4431,18 @@ export class ArcherSim {
         continue;
       }
 
-      if (a.role === Role.Mage) {
+      if (a.role === Role.Priest) {
+        const holyHeal = this.isStrategyActive(side, Strategy.HolyHeal);
+        a.healCooldown = Math.max(0.0, a.healCooldown - skillStep * (holyHeal ? 1.0 / 0.7 : 1.0));
+        a.cleanseCooldown = Math.max(0.0, a.cleanseCooldown - skillStep * (holyHeal ? 1.0 / 0.7 : 1.0));
+      } else if (a.role === Role.Mage) {
         const holyHeal = this.isStrategyActive(side, Strategy.HolyHeal);
         const mageElem = this._resolveMagicElement(a);
-        a.healCooldown -= skillStep * (holyHeal ? 1.0 / 0.7 : 1.0);
-        a.protectionCooldown -= skillStep;
+        const mageBehavior = getMageBehavior(this, a);
+        const healStepMult = (holyHeal ? 1.0 / 0.7 : 1.0) * (mageBehavior === 'heal' ? 1.15 : 1.0);
+        const protStepMult = mageBehavior === 'defense' ? 1.15 : 1.0;
+        a.healCooldown -= skillStep * healStepMult;
+        a.protectionCooldown -= skillStep * protStepMult;
         a.cleanseCooldown -= skillStep * (holyHeal ? 1.0 / 0.7 : 1.0);
         a.wallCooldown = Math.max(0.0, a.wallCooldown - skillStep);
 
@@ -3382,7 +4462,9 @@ export class ArcherSim {
           }
           const EARTH_WALL_RISE_DURATION = 0.48;
           let targetWall = null;
-          if (activeWalls.length < 2) {
+          const canPlace = !this.covers.some(wall => wall.isEarthWall && wall.hp > 0 &&
+            Math.abs(wall.x - wallX) < EARTH_WALL_HALF_WIDTH * 2 + 12);
+          if (activeWalls.length < 2 && canPlace) {
             if (deadSlot) {
               deadSlot.x = wallX;
               deadSlot.hp = 100;
@@ -3396,15 +4478,15 @@ export class ArcherSim {
               this.covers.push(targetWall);
             }
           } else {
-            let lowest = activeWalls[0];
-            for (let k = 1; k < activeWalls.length; k++) {
-              if (activeWalls[k].hp < lowest.hp) lowest = activeWalls[k];
+            let lowest = null;
+            for (const wall of activeWalls) {
+              if (wall.ttl >= 0 && (!lowest || wall.hp < lowest.hp)) lowest = wall;
             }
-            if (lowest.hp < lowest.maxHp) {
+            if (lowest && lowest.hp < lowest.maxHp) {
               lowest.hp = lowest.maxHp;
               lowest.ttl = 15.0;
               targetWall = lowest;
-            } else if (Math.abs(lowest.x - wallX) > 35) {
+            } else if (lowest && canPlace && Math.abs(lowest.x - wallX) > 35) {
               lowest.x = wallX;
               lowest.ttl = 15.0;
               lowest.riseTimer = EARTH_WALL_RISE_DURATION;
@@ -3424,11 +4506,17 @@ export class ArcherSim {
               side,
               x: targetWall.x,
               y: wy,
+              fromX: a.x,
+              fromY: a.groundY,
+              fromLaneOffset: a.laneOffset ?? 0,
+              facing: a.facing || (a.leftSide ? 1 : -1),
+              spectating: Boolean(a.spectating),
+              attack: false,
             });
           }
         }
 
-        // Cleanse abnormal status effects (freeze, poison, burn, slow) on allies
+        // Cleanse abnormal status effects on allies
         if (a.reloadTimer <= 0.0 && a.cleanseCooldown <= 0.0) {
           const candidates = [];
           for (let j = 0; j < TEAM_SIZE; j++) {
@@ -3492,11 +4580,18 @@ export class ArcherSim {
               side,
               x: firstAlly.x,
               y: this._hitY(firstAlly),
+              fromX: a.x,
+              fromY: a.groundY,
+              fromLaneOffset: a.laneOffset ?? 0,
+              facing: a.facing || (a.leftSide ? 1 : -1),
+              spectating: Boolean(a.spectating),
+              attack: false,
             });
           }
         }
 
         if (a.reloadTimer <= 0.0 && a.healCooldown <= 0.0 && (this.battleTime < 150.0 || holyHeal)) {
+          const healThreshold = mageBehavior === 'heal' ? 8.5 : mageBehavior === 'attack' ? 5.0 : 7.0;
           let wounded = null;
           for (let j = 0; j < TEAM_SIZE; j++) {
             const ally = team[j];
@@ -3506,7 +4601,7 @@ export class ArcherSim {
               ally.garrisonSlot >= 0 ||
               ally.healLockout > 0.0 ||
               Math.abs(ally.x - a.x) > MAGE_SUPPORT_RANGE ||
-              ally.hp * 10 >= ally.maxHp * 7
+              ally.hp * 10 >= ally.maxHp * healThreshold
             ) {
               continue;
             }
@@ -3516,11 +4611,13 @@ export class ArcherSim {
           }
           if (wounded) {
             const amount = holyHeal ? 27 : 18;
-            this._healUnit(wounded, amount);
+            this._healUnit(wounded, amount, a);
             wounded.healLockout = 1.5;
             wounded.healFlash = 0.45;
-            if (this._hasDebuff(wounded)) {
+            const claraHolyHeal = holyHeal && this.getCommander(side) === 'clara';
+            if (this._hasDebuff(wounded) && (!claraHolyHeal || !wounded.holyHealCleansed)) {
               this._cleanseUnit(wounded);
+              if (claraHolyHeal) wounded.holyHealCleansed = true;
               this._addPopup(wounded.x, this._hitY(wounded) - 16.0, '净化');
               this._emit('cleanse', { side, x: wounded.x, y: this._hitY(wounded), count: 1 });
             }
@@ -3548,7 +4645,9 @@ export class ArcherSim {
           }
           if (protectedUnit) {
             if (protectedUnit.protectionTimer <= 0.0 || protectedUnit.protectionHp <= 0) {
-              protectedUnit.protectionHp = this.isStrategyActive(side, Strategy.MagicShield) ? 50 : 25;
+              const baseShield = this.isStrategyActive(side, Strategy.MagicShield) ? 50 : 25;
+              protectedUnit.protectionHp = Math.round(baseShield * getShieldValueMult(this, protectedUnit));
+              protectedUnit.shieldSource = SHIELD_SOURCE.Mage;
             }
             protectedUnit.protectionTimer = 2.5;
             a.protectionCooldown = 6.0;
@@ -3574,7 +4673,7 @@ export class ArcherSim {
           }
           const away = threat.x >= a.x ? -1 : 1;
           const oldX = a.x;
-          a.x = Math.max(42.0, Math.min(358.0, a.x + away * this._terrainMoveSpeed(a, away) * dt));
+          this._moveGroundUnit(a, Math.max(42.0, Math.min(358.0, a.x + away * this._terrainMoveSpeed(a, away) * dt)));
           a.vx = (a.x - oldX) / Math.max(0.001, dt);
           a.groundY = this._unitGroundY(a);
           a.walkPhase += Math.abs(a.vx) * dt * 0.42;
@@ -3603,7 +4702,20 @@ export class ArcherSim {
         (Math.abs(a.x - this.getCastleX(!isLeft)) < 30.0 && Math.abs(a.x - target.x) > 42.0)
       ) {
         if (guarding && a.garrisonSlot < 0) {
-          if (this.rallying[side]) this._updateRallyPosition(a, isLeft, dt, false);
+          if (
+            this.manualOrder[side] === 'auto' &&
+            this.manualRoleOrders[side][a.role] < 0 &&
+            this.commanders[side]
+          ) {
+            const moveDecision = getUnitTacticalMoveDecision(this, a);
+            if (moveDecision.targetLaneOffset != null && enemyDistance >= 14.0) {
+              a.laneOffset = Math.max(
+                -14.0,
+                Math.min(14.0, a.laneOffset + (moveDecision.targetLaneOffset - a.laneOffset) * Math.min(1.0, dt * 3.0))
+              );
+            }
+          }
+          if (this._isRallyingUnit(a, side)) this._updateRallyPosition(a, isLeft, dt, false);
           else {
             a.vx = 0.0;
             a.drawing = false;
@@ -3617,7 +4729,8 @@ export class ArcherSim {
       const dx = target.x - a.x;
       const distance = Math.abs(dx);
       a.facing = dx >= 0 ? 1 : -1;
-      const melee = a.role === Role.Shield || a.role === Role.Cavalry;
+      const melee = a.role === Role.Shield || a.role === Role.Cavalry || a.role === Role.Infantry;
+      const wallInWay = melee && target.role !== Role.DragonRider ? this._earthWallBetween(a.x, target.x) : null;
       const role = a.role;
       const speed = a.isTroll ? 26.0 : MOVE_SPEED[role];
       const range = this._attackRange(a, a.facing);
@@ -3655,7 +4768,7 @@ export class ArcherSim {
         desired = Math.max(-speed, Math.min(speed, desired));
       }
 
-      const ironCavalry = a.role === Role.Cavalry && this.isStrategyActive(side, Strategy.IronCavalry);
+      const ironCavalry = a.role === Role.Cavalry && isCavalryIgnoringShields(this, a);
       if (a.role === Role.Cavalry && !ironCavalry && this.formation[side] === Doctrine.Rush) {
         let mageSupport = false;
         let rearShield = false;
@@ -3682,28 +4795,57 @@ export class ArcherSim {
       }
 
       if (melee && distance <= range) desired = 0.0;
+      if (wallInWay) desired = a.facing * speed;
       if (a.drawing && distance >= 20.0 && distance <= range) desired = 0.0;
       if (guarding && a.garrisonSlot < 0) {
         desired = 0.0;
-        if (this.rallying[side] && distance > range && Math.abs(a.targetX - a.x) > 1.0) {
-          desired = (a.targetX >= a.x ? 1.0 : -1.0) * speed;
+        const rallyTargetX = this._unitRallyTargetX(a, side);
+        if (this._isRallyingUnit(a, side) && distance > range && Math.abs(rallyTargetX - a.x) > 1.0) {
+          desired = (rallyTargetX >= a.x ? 1.0 : -1.0) * speed;
         }
       }
       if (a.garrisonSlot >= 0) desired = 0.0;
       if (a.role === Role.Bow && distance <= range && desired * a.facing > 0.0) {
         desired = 0.0;
       }
+      if (
+        this.manualOrder[side] === 'auto' &&
+        this.manualRoleOrders[side][a.role] < 0 &&
+        this.commanders[side] &&
+        a.garrisonSlot < 0
+      ) {
+        const moveDecision = getUnitTacticalMoveDecision(this, a);
+        if (moveDecision.targetLaneOffset != null && distance >= 14.0) {
+          a.laneOffset = Math.max(
+            -14.0,
+            Math.min(14.0, a.laneOffset + (moveDecision.targetLaneOffset - a.laneOffset) * Math.min(1.0, dt * 3.0))
+          );
+        }
+        if (!guarding) {
+          const dir = isLeft ? 1 : -1;
+          if (desired * dir > 0.1) {
+            if (moveDecision.hold) {
+              desired = 0.0;
+            } else if (typeof moveDecision.speedMult === 'number' && moveDecision.speedMult !== 1.0) {
+              desired *= Math.max(0.0, Math.min(1.25, moveDecision.speedMult));
+            }
+          }
+        }
+      }
 
       const oldX = a.x;
       if (Math.abs(desired) > 0.1) {
         desired *= this._terrainMoveSpeed(a, desired >= 0.0 ? 1 : -1) / speed;
       }
-      if (a.garrisonSlot < 0) {
-        a.x = Math.max(42.0, Math.min(358.0, a.x + desired * dt));
-      }
+      const contactedWall = a.garrisonSlot < 0
+        ? this._moveGroundUnit(a, Math.max(42.0, Math.min(358.0, a.x + desired * dt))) : null;
       a.vx = (a.x - oldX) / Math.max(0.001, dt);
       a.groundY = this._unitGroundY(a);
       a.walkPhase += Math.abs(a.vx) * dt * 0.42;
+      if (melee && contactedWall) {
+        if (!guarding) this._attackEarthWall(a, contactedWall);
+        continue;
+      }
 
       if (a.isTroll && Math.abs(a.vx) > 2.0) {
         const ramDir = a.vx >= 0.0 ? 1 : -1;
@@ -3711,13 +4853,14 @@ export class ArcherSim {
         for (let j = 0; j < TEAM_SIZE; j++) {
           const v = opponents[j];
           if (!v.alive || v.garrisonSlot >= 0 || v.role === Role.DragonRider || v.isTroll) continue;
-          if (Math.abs(v.x - a.x) <= 20.0 && v.knockbackRecovery <= 0.0) {
+          if (Math.abs(v.x - a.x) <= 20.0 && v.knockbackRecovery <= 0.0 && !this._earthWallBetween(a.x, v.x)) {
             v.knockbackVelocity = ramDir * 120.0 * this._shieldRecoil(v);
             v.knockbackTimer = 0.45;
             v.knockbackRecovery = 0.9;
             v.blastLiftDuration = 0.45;
             v.blastLiftTimer = 0.45;
             v.blastLiftHeight = 15.0;
+            v.trollRamLift = true;
             v.drawing = false;
             v.chargeDistance = 0.0;
             this._damageUnit(v, this._unitAttackDamage(a, 11), isLeft, false, false);
@@ -3786,7 +4929,7 @@ export class ArcherSim {
       }
 
       if (
-        Math.abs(target.x - a.x) > range ||
+        wallInWay || Math.abs(target.x - a.x) > range ||
         (target.role === Role.DragonRider && !this._airExposed(target))
       ) {
         a.drawing = false;
@@ -3795,6 +4938,8 @@ export class ArcherSim {
 
       const chargeReady =
         a.role === Role.Cavalry && a.chargeDistance >= 32.0 && a.chargeCooldown <= 0.0;
+      const chargeBraced = chargeReady && target.role === Role.Shield &&
+        (!ironCavalry || a.reloadTimer <= 0.0) && this._bracesCharge(target, a);
 
       if (chargeReady && target.role === Role.Shield && !ironCavalry) {
         a.chargeDistance = 0.0;
@@ -3815,8 +4960,8 @@ export class ArcherSim {
         this._addParticles(target.x, target.groundY - 12.0, 8);
         this._emit('shield_block', { x: target.x, y: target.groundY - 12.0, laneOffset: target.laneOffset, facing: target.facing, brace: true });
         this.sfxHitCd = 0.12;
-        this._damageUnit(target, this._unitAttackDamage(a, 6), isLeft, false, false);
-        if (target.alive && target.knockbackRecovery <= 0.0) {
+        this._damageUnit(target, this._unitAttackDamage(a, 6), isLeft, false, false, false, true, a);
+        if (!chargeBraced && target.alive && target.knockbackRecovery <= 0.0) {
           target.knockbackVelocity = a.facing * 80.0 * this._shieldRecoil(target);
           target.knockbackTimer = 0.3;
           target.knockbackRecovery = 0.85;
@@ -3843,7 +4988,6 @@ export class ArcherSim {
               a.drawing = false;
               continue;
             }
-            this._computeShotFor(a, false);
             this._fireFrom(a, false);
             a.drawing = false;
             a.reloadTimer = Math.max(
@@ -3853,10 +4997,14 @@ export class ArcherSim {
           }
         }
       } else if (a.reloadTimer <= 0.0) {
-        const magic = a.role === Role.Mage;
+        if (a.role === Role.Mage || a.role === Role.Priest) {
+          this._castMageAttack(a, target, opponents);
+          continue;
+        }
         const charge = chargeReady;
-        const baseDmg = a.isTroll ? 18 : charge ? BASE_DAMAGE[role] * 2 : BASE_DAMAGE[role];
-        const damage = this._unitAttackDamage(a, baseDmg, charge);
+        const effectiveCharge = charge && !chargeBraced;
+        const baseDmg = a.isTroll ? 18 : effectiveCharge ? BASE_DAMAGE[role] * 2 : BASE_DAMAGE[role];
+        const damage = this._unitAttackDamage(a, baseDmg, effectiveCharge, target);
         a.effectX = target.x;
         a.effectY = this._hitY(target);
         a.attackFlash = 0.24;
@@ -3865,24 +5013,30 @@ export class ArcherSim {
           this._addPopup(a.x, a.groundY - 32.0, '冲锋');
         }
         a.chargeDistance = 0.0;
-        this._damageUnit(target, damage, isLeft, magic, false);
+        const prevTargetHp = target.hp;
+        this._damageUnit(target, damage, isLeft, false, false, false, true, a);
+        const dealtDamage = Math.max(0, prevTargetHp - target.hp);
+        onBasicAttackHit(this, a, target, dealtDamage, { charge: effectiveCharge });
         if (a.isTroll) {
-          const tx = target.x;
-          const ty = this._hitY(target);
-          if (!target.isTroll && target.role !== Role.DragonRider && a.trollGrabCooldown <= 0.0) {
-            this._damageUnit(target, this._unitAttackDamage(a, 12), isLeft, false, false);
-            if (target.alive) {
-              this._launchUnitToCastle(target, isLeft, true);
+          const grabCandidate = a.trollGrabCooldown <= 0.0
+            ? (pickUgFrenzyGrabTarget(this, a, opponents, range + 12.0) || target)
+            : target;
+          const tx = grabCandidate.x;
+          const ty = this._hitY(grabCandidate);
+          if (!grabCandidate.isTroll && grabCandidate.role !== Role.DragonRider && a.trollGrabCooldown <= 0.0) {
+            this._damageUnit(grabCandidate, this._unitAttackDamage(a, 12, false, grabCandidate), isLeft, false, false, false, true, a);
+            if (grabCandidate.alive) {
+              this._launchUnitToCastle(grabCandidate, isLeft, true);
             }
             a.attackFlash = 0.55;
-            a.trollGrabCooldown = 3.8;
+            a.trollGrabCooldown = 3.8 * getTrollGrabCooldownMult(this, a);
             a.reloadTimer = 1.0;
             this._addPopup(tx, ty - 28.0, '抓起扔回城堡!');
             this._addParticles(tx, ty, 12);
             this._emit('charge_shout', { x: a.x, y: a.groundY - 30.0, side, mass: false });
             continue;
           }
-          this._damageUnit(target, this._unitAttackDamage(a, 19), isLeft, false, false);
+          this._damageUnit(target, this._unitAttackDamage(a, 19, false, target), isLeft, false, false, false, true, a);
           if (target.alive && !target.isTroll && target.role !== Role.DragonRider) {
             this._launchUnitToCastle(target, isLeft, false);
           }
@@ -3893,7 +5047,7 @@ export class ArcherSim {
               continue;
             }
             if (Math.abs(v.x - tx) > 38.0) continue;
-            this._damageUnit(v, this._unitAttackDamage(a, 12), isLeft, false, false);
+            this._damageUnit(v, this._unitAttackDamage(a, 12, false, v), isLeft, false, false, false, true, a);
             if (v.alive) {
               this._launchUnitToCastle(v, isLeft, false);
             }
@@ -3906,63 +5060,7 @@ export class ArcherSim {
           a.reloadTimer = 1.25;
           continue;
         }
-        if (magic) {
-          const elem = this._resolveMagicElement(a);
-          const tx = target.x;
-          const ty = this._hitY(target);
-          if (elem === MagicElement.Fire) {
-            if (target.alive) {
-              if (target.burnTicks === 0) target.burnTickTimer = 1.0;
-              target.burnTicks = Math.max(target.burnTicks, 2);
-            }
-            this._emit('magic_cast', { element: elem, side, x: tx, y: ty });
-          } else if (elem === MagicElement.Poison) {
-            let poisoned = 0;
-            for (let j = 0; j < TEAM_SIZE && poisoned < 3; j++) {
-              const v = j === 0 ? target : opponents[j];
-              if (!v || !v.alive || v.garrisonSlot >= 0 || v.role === Role.DragonRider) continue;
-              if (v !== target && Math.abs(v.x - tx) > 14.0) continue;
-              if (v.poisonTicks === 0) v.poisonTickTimer = 1.0;
-              v.poisonTicks = 5;
-              v.poisonDmg = Math.max(v.poisonDmg || 0, 3);
-              poisoned++;
-            }
-            this._addPopup(tx, ty - 16.0, '中毒');
-            this._emit('magic_cast', { element: elem, side, x: tx, y: ty });
-          } else if (elem === MagicElement.Ice) {
-            if (target.alive) {
-              target.slowTimer = Math.max(target.slowTimer, 3.0);
-              if (target.freezeImmuneTimer <= 0.0) {
-                target.freezeTimer = 2.2;
-                target.drawing = false;
-                target.chargeDistance = 0.0;
-                target.vx = 0.0;
-                this._addPopup(tx, ty - 16.0, '冻结');
-              }
-            }
-            this._emit('magic_cast', { element: elem, side, x: tx, y: ty });
-          } else if (elem === MagicElement.Earth) {
-            this._emit('magic_cast', { element: elem, side, x: tx, y: ty });
-          } else if (elem === MagicElement.Wind) {
-            for (let j = 0; j < TEAM_SIZE; j++) {
-              const v = opponents[j];
-              if (!v.alive || v.garrisonSlot >= 0 || v.role === Role.DragonRider) continue;
-              if (Math.abs(v.x - tx) <= 16.0 && v.knockbackRecovery <= 0.0) {
-                v.knockbackVelocity = a.facing * 135.0 * this._shieldRecoil(v);
-                v.knockbackTimer = 0.38;
-                v.knockbackRecovery = 0.7;
-                 v.blastLiftDuration = 0.28;
-                 v.blastLiftTimer = 0.28;
-                v.blastLiftHeight = 5.0;
-                v.drawing = false;
-                v.chargeDistance = 0.0;
-              }
-            }
-            this._addPopup(tx, ty - 16.0, '击退');
-            this._emit('magic_cast', { element: elem, side, x: tx, y: ty });
-          }
-        }
-        if (charge && target.alive && target.knockbackRecovery <= 0.0) {
+        if (effectiveCharge && target.alive && target.knockbackRecovery <= 0.0) {
           target.knockbackVelocity = a.facing * 150.0 * this._shieldRecoil(target);
           target.knockbackTimer = 0.4;
           target.knockbackRecovery = 0.85;
@@ -3971,6 +5069,146 @@ export class ArcherSim {
           this._addPopup(target.x, target.groundY - 31.0, '震退');
         }
         a.reloadTimer = charge ? 0.95 : ATTACK_INTERVAL[role];
+      }
+    }
+  }
+
+  _castMageAttack(mage, target, opponents) {
+    if (this._reworkCfg) {
+      if (mage.role === Role.Priest || mage._mageClass === 'priest') {
+        mage.reloadTimer = Math.max(mage.reloadTimer, this._reworkCfg.priest.attackInterval * 0.5);
+        return;
+      }
+      const side = mage.leftSide ? 0 : 1;
+      const x = target.x;
+      const y = this._hitY(target);
+      mage.effectX = x;
+      mage.effectY = y;
+      mage.effectLaneOffset = target.laneOffset + target.tornado.drift;
+      mage.chargeDistance = 0;
+      const wc = this._reworkCfg.warlock;
+      const elem = this._resolveMagicElement(mage);
+      const isAoe = wc.aoeElements.includes(elem);
+      const baseDmg = wc.baseDamage ?? 14;
+      const castInterval = wc.attackInterval ?? 1.5;
+      mage.attackFlash = 0.24;
+      mage.reloadTimer = castInterval;
+      if (!isAoe) {
+        const dmg = Math.max(1, Math.round(baseDmg * wc.singleMult));
+        this._damageUnit(target, dmg, mage.leftSide, true, false, false, true, mage);
+      } else {
+        const dmg = Math.max(1, Math.round(baseDmg * wc.aoeMult));
+        let hits = 0;
+        for (let i = 0; i < opponents.length && hits < wc.aoeMaxTargets; i++) {
+          const opp = opponents[i];
+          if (!opp.alive || opp.garrisonSlot >= 0) continue;
+          if (Math.abs(opp.x - target.x) <= wc.aoeRadius) {
+            this._damageUnit(opp, dmg, mage.leftSide, true, false, false, true, mage);
+            hits++;
+          }
+        }
+      }
+      this._emit('magic_cast', {
+        element: elem,
+        side,
+        x,
+        y,
+        laneOffset: mage.effectLaneOffset,
+        fromX: mage.x,
+        fromY: mage.groundY,
+        fromLaneOffset: mage.laneOffset ?? 0,
+        facing: mage.facing || (mage.leftSide ? 1 : -1),
+        spectating: Boolean(mage.spectating),
+        attack: true,
+      });
+      return;
+    }
+    const side = mage.leftSide ? 0 : 1;
+    const x = target.x;
+    const y = this._hitY(target);
+    mage.effectX = x;
+    mage.effectY = y;
+    mage.effectLaneOffset = target.laneOffset + target.tornado.drift;
+    mage.chargeDistance = 0;
+    mage.attackFlash = 0.24;
+    mage.reloadTimer = ATTACK_INTERVAL[Role.Mage];
+
+    const previousHp = target.hp;
+    const damage = this._unitAttackDamage(mage, BASE_DAMAGE[Role.Mage], false, target);
+    this._damageUnit(target, damage, mage.leftSide, true, false, false, true, mage);
+    onBasicAttackHit(this, mage, target, Math.max(0, previousHp - target.hp), { magic: true });
+
+    const element = this._resolveMagicElement(mage);
+    if (element === MagicElement.Fire && target.alive) {
+      if (target.burnTicks === 0) target.burnTickTimer = 1.0;
+      target.burnTicks = Math.max(target.burnTicks, 2);
+    } else if (element === MagicElement.Poison) {
+      applyPoisonStack(target, 1, 5.0, 2);
+      let nearby = 0;
+      for (const unit of opponents) {
+        if (unit === target || !unit.alive || unit.garrisonSlot >= 0 || unit.role === Role.DragonRider || Math.abs(unit.x - x) > 14.0) continue;
+        applyPoisonStack(unit, 1, 5.0, 2);
+        if (++nearby === 2) break;
+      }
+      this._addPopup(x, y - 16.0, '中毒');
+    } else if (element === MagicElement.Ice && target.alive) {
+      this._applyIceHit(target);
+    } else if (element === MagicElement.Earth && target.alive) {
+      target.attackSlowTimer = Math.max(target.attackSlowTimer, 3.0);
+    } else if (element === MagicElement.Wind) {
+      for (const unit of opponents) {
+        if (!unit.alive || unit.garrisonSlot >= 0 || unit.role === Role.DragonRider ||
+            Math.abs(unit.x - x) > 16.0 || unit.knockbackRecovery > 0) continue;
+        unit.knockbackVelocity = mage.facing * 135.0 * this._shieldRecoil(unit);
+        unit.knockbackTimer = 0.38;
+        unit.knockbackRecovery = 0.7;
+        unit.blastLiftDuration = 0.28;
+        unit.blastLiftTimer = 0.28;
+        unit.blastLiftHeight = 5.0;
+        unit.drawing = false;
+        unit.chargeDistance = 0.0;
+      }
+      this._addPopup(x, y - 16.0, '击退');
+    }
+    this._emit('magic_cast', {
+      element,
+      side,
+      x,
+      y,
+      laneOffset: mage.effectLaneOffset,
+      fromX: mage.x,
+      fromY: mage.groundY,
+      fromLaneOffset: mage.laneOffset ?? 0,
+      facing: mage.facing || (mage.leftSide ? 1 : -1),
+      spectating: Boolean(mage.spectating),
+      attack: true,
+    });
+  }
+
+  _pulseElementalTerrain() {
+    for (let side = 0; side < 2; side++) {
+      const element = this.elementalTerrain[side];
+      if (element !== MagicElement.Poison && element !== MagicElement.Thunder && element !== MagicElement.Wind) continue;
+      const center = ELEMENTAL_TERRAIN_CENTERS[side];
+      const enemy = side === 0 ? this.rightTeam : this.leftTeam;
+      if (element === MagicElement.Wind) {
+        this._emit('magic_cast', { element, side, x: center, y: this.terrainY[center], terrain: true });
+      }
+      for (const unit of enemy) {
+        if (!unit.alive || unit.garrisonSlot >= 0 || unit.role === Role.DragonRider || unit.tornado.lift ||
+            unit.thrownToCastle || Math.abs(unit.x - center) > ELEMENTAL_TERRAIN_RADIUS) continue;
+        if (element === MagicElement.Poison) {
+          applyPoisonStack(unit, 1, 4.0, 2);
+        } else if (element === MagicElement.Thunder) {
+          this._damageUnit(unit, 7, side === 0, true, false);
+          this._emit('magic_cast', { element, side, x: unit.x, y: this._hitY(unit), laneOffset: unit.laneOffset, terrain: true });
+        } else if (unit.knockbackRecovery <= 0.0) {
+          unit.knockbackVelocity = (side === 0 ? 1 : -1) * 65 * this._shieldRecoil(unit);
+          unit.knockbackTimer = 0.24;
+          unit.knockbackRecovery = 0.65;
+          unit.drawing = false;
+          unit.chargeDistance = 0.0;
+        }
       }
     }
   }
@@ -4012,13 +5250,33 @@ export class ArcherSim {
       const targets = living[targetSide];
 
       for (let s = 0; s < steps && ar.active && ar.deflectTtl <= 0.0; s++) {
-        ar.vx += windAcceleration * subDt;
+        if (!ar.sniper) ar.vx += windAcceleration * subDt;
         ar.vy += GRAVITY * subDt;
         ar.x += ar.vx * subDt;
         ar.y += ar.vy * subDt;
 
-        if (ar.x < 0.0 || ar.x >= GAME_WIDTH || ar.y > BOTTOM_Y) {
+        if (ar.y > BOTTOM_Y || (ar.x < 0 && (!ar.fromSpectator || ar.vx <= 0)) ||
+            (ar.x >= GAME_WIDTH && (!ar.fromSpectator || ar.vx >= 0))) {
           ar.active = false;
+          break;
+        }
+        if (ar.fromSpectator) {
+          const nextLane = ar.laneOffset + ar.laneSpeed * subDt;
+          ar.laneOffset = ar.laneSpeed >= 0 ? Math.min(ar.laneTarget, nextLane) : Math.max(ar.laneTarget, nextLane);
+          if (ar.laneOffset === ar.laneTarget) ar.laneSpeed = 0;
+          if (isOutsideField(ar)) continue;
+        }
+
+        if (
+          ar.kind !== ArrowKind.Boulder &&
+          !ar.sniper &&
+          !ar.fromDragon &&
+          tryHawkeGateIntercept(this, ar, targetSide)
+        ) {
+          ar.active = true;
+          ar.deflectTtl = 0.5;
+          ar.vx = -ar.vx * 0.25;
+          ar.vy = -36.0;
           break;
         }
 
@@ -4063,20 +5321,20 @@ export class ArcherSim {
           break;
         }
 
-        // Roofs & Earth Magic walls stop incoming enemy projectiles
+        // Roofs intercept enemy fire; a solid earth wall intercepts low shots from either side.
         for (let c = 0; c < this.covers.length; c++) {
           const cover = this.covers[c];
-          if (cover.hp === 0 || cover.leftSide === ar.fromLeft) continue;
+          if (cover.hp <= 0 || (!cover.isEarthWall && cover.leftSide === ar.fromLeft)) continue;
           const coverCol = clampCol(cover.x);
           const groundY = this.terrainY[coverCol];
           const roofY = groundY - 27;
           if (cover.isEarthWall) {
-            if (Math.abs(ar.x - cover.x) > 9.0 || ar.y < groundY - 26 || ar.y > groundY) continue;
+            if (Math.abs(ar.x - cover.x) > EARTH_WALL_HALF_WIDTH || ar.y < groundY - EARTH_WALL_HEIGHT || ar.y > groundY) continue;
           } else {
             if (ar.vy <= 0.0 || Math.abs(ar.x - cover.x) > 10.0 || ar.y < roofY || ar.y > roofY + 5.0) continue;
           }
           const damage = ar.kind === ArrowKind.Boulder ? 55 : ar.kind === ArrowKind.Fire ? 30 : 8;
-          this._damageObject(cover, damage, ar.fromDragon ? null : ar.fromLeft ? 0 : 1, ar.x, ar.y);
+          this._damageObject(cover, damage, ar.fromDragon || cover.leftSide === ar.fromLeft ? null : ar.fromLeft ? 0 : 1, ar.x, ar.y);
           this._addParticles(ar.x, ar.y, cover.hp ? 3 : 10);
           if (!cover.hp) this._addPopup(cover.x, roofY - 3.0, '破掩体!');
           if (this.sfxHitCd <= 0.0) {
@@ -4189,7 +5447,7 @@ export class ArcherSim {
           ar.active = false;
           const arrow = ar.kind !== ArrowKind.Boulder;
           let victim = tg;
-          if (arrow && !flying && tg.role !== Role.Shield) {
+          if (arrow && !ar.sniper && !flying && tg.role !== Role.Shield) {
             const sideShields = shields[targetSide];
             for (let j = 0; j < sideShields.length; j++) {
               const guard = sideShields[j];
@@ -4218,40 +5476,46 @@ export class ArcherSim {
             hitHead && victim === tg,
             !ar.fromDragon
           );
+          const attackerSide = ar.fromLeft ? 0 : 1;
+          const element = ARROW_MAGIC_ELEMENT[ar.kind];
+          if (element !== undefined && !ar.fromDragon && victim.hp < previousHp) {
+            this._emit('element_impact', { element, side: attackerSide, x: victim.x, y: ar.y, laneOffset: victim.laneOffset });
+          }
+          if (ar.kind === ArrowKind.Thunder && !ar.fromDragon) {
+            triggerChainLightning(this, attackerSide, victim, previousHp - victim.hp);
+          }
+          if (arrow) {
+            onArrowImpactUnit(this, ar, victim, previousHp);
+          }
+          const poisonArrow = ar.kind === ArrowKind.Poison && this.getCommander(attackerSide) !== 'vick';
+          const shieldTicks = victim.alive && !ar.fromDragon && victim.role === Role.Shield && (ar.kind === ArrowKind.Fire || poisonArrow)
+            ? this._shieldElementalArrowTicks(victim, poisonArrow ? 5 : 3)
+            : 0;
           if (
             victim.alive &&
-            victim.hp < previousHp &&
+            (victim.hp < previousHp || shieldTicks > 0) &&
             !ar.fromDragon
           ) {
             if (ar.kind === ArrowKind.Fire) {
               if (victim.burnTicks === 0) victim.burnTickTimer = 1.0;
-              victim.burnTicks = 3;
+              victim.burnTicks = shieldTicks ? Math.max(victim.burnTicks, shieldTicks) : 3;
             } else if (ar.kind === ArrowKind.Ice) {
-              victim.slowTimer = Math.max(victim.slowTimer, 2.2);
-              if (victim.freezeImmuneTimer <= 0.0) {
-                victim.freezeTimer = 1.3;
+              this._applyIceHit(victim);
+            } else if (ar.kind === ArrowKind.Earth) {
+              victim.attackSlowTimer = Math.max(victim.attackSlowTimer, 2.5);
+            } else if (ar.kind === ArrowKind.Wind) {
+              if (victim.role !== Role.DragonRider && !victim.tornado.lift && !victim.thrownToCastle && victim.knockbackRecovery <= 0) {
+                victim.knockbackVelocity = (ar.fromLeft ? 1 : -1) * 78 * this._shieldRecoil(victim);
+                victim.knockbackTimer = 0.24;
+                victim.knockbackRecovery = 0.7;
                 victim.drawing = false;
-                victim.chargeDistance = 0.0;
-                victim.vx = 0.0;
-                this._addPopup(victim.x, this._hitY(victim) - 16.0, '冻结');
-                this._emit('magic_cast', {
-                  element: MagicElement.Ice,
-                  side: ar.fromLeft ? 0 : 1,
-                  x: victim.x,
-                  y: this._hitY(victim),
-                });
+                victim.chargeDistance = 0;
               }
-            } else if (ar.kind === ArrowKind.Poison) {
+            } else if (poisonArrow) {
               if (victim.poisonTicks === 0) victim.poisonTickTimer = 1.0;
-              victim.poisonTicks = 5;
+              victim.poisonTicks = shieldTicks ? Math.max(victim.poisonTicks, shieldTicks) : 5;
               victim.poisonDmg = Math.max(victim.poisonDmg || 0, 2);
               this._addPopup(victim.x, this._hitY(victim) - 16.0, '中毒');
-              this._emit('magic_cast', {
-                element: MagicElement.Poison,
-                side: ar.fromLeft ? 0 : 1,
-                x: victim.x,
-                y: this._hitY(victim),
-              });
             }
           }
           if (arrow && victim.role === Role.Shield) {
@@ -4384,8 +5648,10 @@ export class ArcherSim {
       const cov = this.covers[c];
       if (cov.isEarthWall && cov.hp > 0) {
         if (cov.riseTimer > 0) cov.riseTimer = Math.max(0, cov.riseTimer - dt);
-        cov.ttl -= dt;
-        if (cov.ttl <= 0.0) cov.hp = 0;
+        if (cov.ttl >= 0) {
+          cov.ttl = Math.max(0, cov.ttl - dt);
+          if (cov.ttl === 0) cov.hp = 0;
+        }
       }
     }
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -4481,20 +5747,19 @@ export class ArcherSim {
     const flight = target.tornado;
     flight.dragonHeld = false;
     if (canThrowToStands && flight.lift >= 65) {
-      const riderGrab = flight.dragonCarrier > 0;
-      this._tryThrowToStands(target, riderGrab ? 16 : 22, riderGrab);
+      this._tryThrowToStands(target);
     }
   }
 
-  _tryThrowToStands(unit, damage, creditEnemy) {
+  _tryThrowToStands(unit, fromTroll = false) {
     if (this._randUnit() >= 0.22) return false;
     const flight = unit.tornado;
     const side = this._randUnit() < 0.5 ? -1 : 1;
-    const y = unit.groundY - flight.lift;
+    const y = (unit.role === Role.DragonRider ? unit.flightY : unit.groundY) - flight.lift;
     Object.assign(flight.standThrow, {
       active: true, time: 0, startX: unit.x, startY: y, startLane: unit.laneOffset + flight.drift,
-      standX: worldToGameX(side * (FRONT_STANDS.x + 4.48)), y, standBlend: 0, damage, creditEnemy,
-      arc: Math.max(22, 108 - flight.lift * 0.7),
+      standX: worldToGameX(side * FRONT_STANDS.x + (unit.spawnSerial % 2 ? -4.55 : 4.55)), y, standBlend: 0,
+      arc: Math.max(22, 108 - flight.lift * 0.7), fromTroll,
     });
     flight.slot = -1;
     flight.lift = Math.max(0.01, flight.lift);
@@ -4511,40 +5776,80 @@ export class ArcherSim {
   _updateStandThrow(unit, dt) {
     const flight = unit.tornado;
     const toss = flight.standThrow;
-    const previousTime = toss.time;
-    toss.time = Math.min(STAND_THROW_END, toss.time + dt);
-    const returning = toss.time > STAND_THROW_RECOVERY;
-    const progress = returning ? (toss.time - STAND_THROW_RECOVERY) / (STAND_THROW_END - STAND_THROW_RECOVERY)
-      : Math.min(1, toss.time / STAND_THROW_FLIGHT);
-    const towardStand = returning ? 1 - progress : progress;
-    toss.standBlend = towardStand;
-    unit.x = toss.startX + (toss.standX - toss.startX) * towardStand;
-    const fieldLane = returning ? unit.laneOffset : toss.startLane;
-    flight.drift = fieldLane + (STAND_LANE - fieldLane) * towardStand - unit.laneOffset;
+    const apex = Math.min(toss.startY, STAND_GAME_Y) - toss.arc * 0.35;
+    const riseTime = Math.sqrt(2 * (toss.startY - apex) / GRAVITY);
+    const travelTime = riseTime + Math.sqrt(2 * (STAND_GAME_Y - apex) / GRAVITY);
+    toss.time = Math.min(travelTime, toss.time + dt);
+    const progress = toss.time / travelTime;
+    toss.standBlend = progress;
+    unit.x = toss.startX + (toss.standX - toss.startX) * progress;
+    flight.drift = toss.startLane + (STAND_LANE - toss.startLane) * progress - unit.laneOffset;
     unit.groundY = this._unitGroundY(unit);
-    if (returning) {
-      const fieldY = this.terrainY[clampCol(toss.startX)];
-      toss.y = STAND_GAME_Y + (fieldY - STAND_GAME_Y) * progress - Math.sin(Math.PI * progress) * 96;
-    } else {
-      toss.y = toss.startY + (STAND_GAME_Y - toss.startY) * progress ** 3 - Math.sin(Math.PI * progress) * toss.arc;
-    }
+    toss.y = apex + 0.5 * GRAVITY * (toss.time - riseTime) ** 2;
     flight.lift = Math.max(0.01, unit.groundY - toss.y);
-    if (previousTime < STAND_THROW_FLIGHT && toss.time >= STAND_THROW_FLIGHT) {
-      this._landThrownUnit(unit, toss.damage, toss.creditEnemy, true);
-    }
-    if (toss.time === STAND_THROW_END) {
-      toss.active = false;
-      flight.lift = 0;
-      flight.drift = 0;
-      unit.deployDust = 0.25;
+    if (progress === 1) {
+      this._emit('stand_land', { x: unit.x, y: STAND_GAME_Y, laneOffset: STAND_LANE, stands: true });
+      this._leaveField(unit);
     }
   }
 
-  _landThrownUnit(unit, damage, creditEnemy, stands = false) {
+  _leaveField(unit) {
+    const team = unit.leftSide ? this.leftTeam : this.rightTeam;
+    const index = team.indexOf(unit);
+    if (index < 0) return;
+
+    const { x, groundY, laneOffset, role, leftSide, isTroll, hp, maxHp,
+      spawnSerial, level, arrowElement, magicElement, shotCount, reloadTimer, drawDuration } = unit;
+    const { drift, standThrow } = unit.tornado;
+    resetUnit(unit);
+    Object.assign(unit, { x, groundY, laneOffset: laneOffset + drift, role, leftSide, isTroll, hp, maxHp, spawnSerial, spectating: true });
+    if (role === Role.Bow || role === Role.Mage) {
+      Object.assign(unit, { level, arrowElement, magicElement, shotCount, reloadTimer, drawDuration });
+    }
+    unit.tornado.standThrow = { ...standThrow, active: false };
+    this.fieldSpectators.push(unit);
+    team[index] = createUnit();
+  }
+
+  _updateFieldSpectators(dt) {
+    for (const unit of this.fieldSpectators) {
+      if (!unit.alive || (unit.role !== Role.Bow && unit.role !== Role.Mage)) continue;
+      unit.attackFlash = Math.max(0, unit.attackFlash - dt);
+      const attackStep = dt * this._attackRate(unit);
+      unit.reloadTimer = Math.max(0, unit.reloadTimer - attackStep);
+      const opponents = unit.leftSide ? this.rightTeam : this.leftTeam;
+      const target = this._unitPosture(unit) === Posture.Retreat ? null : this._chooseTarget(unit, opponents, false);
+      if (!target) {
+        unit.drawing = false;
+        continue;
+      }
+      unit.effectX = target.x;
+      unit.effectLaneOffset = target.laneOffset + target.tornado.drift;
+      unit.facing = target.x >= unit.x ? 1 : -1;
+      if (unit.role === Role.Mage) {
+        if (unit.reloadTimer === 0) this._castMageAttack(unit, target, opponents);
+        continue;
+      }
+      if (unit.drawing) {
+        unit.drawTimer += attackStep;
+        if (unit.drawTimer >= unit.drawDuration) {
+          this._fireFrom(unit, false, false, target);
+          unit.drawing = false;
+          unit.attackFlash = 0.24;
+          unit.reloadTimer = Math.max(0.1, ATTACK_INTERVAL[Role.Bow] - unit.drawDuration);
+        }
+      } else if (unit.reloadTimer === 0) {
+        unit.drawing = true;
+        unit.drawTimer = 0;
+        this._computeShotFor(unit, false, false, target);
+      }
+    }
+  }
+
+  _landThrownUnit(unit, damage, creditEnemy) {
     const flight = unit.tornado;
     unit.deployDust = 0.35;
-    this._emit(stands ? 'stand_land' : 'dragon_land', { x: unit.x, y: stands ? STAND_GAME_Y : unit.groundY,
-      laneOffset: unit.laneOffset + flight.drift, stands });
+    this._emit('dragon_land', { x: unit.x, y: unit.groundY, laneOffset: unit.laneOffset + flight.drift });
     if (this.state === RunState.Fighting) this._damageUnit(unit, damage,
       creditEnemy && !unit.leftSide, false, false, false, creditEnemy);
   }
@@ -4595,11 +5900,11 @@ export class ArcherSim {
   }
 
   cycleWeather(targetWeather = null) {
-    if (targetWeather !== null) {
-      this.weather = ((targetWeather % WEATHER_COUNT) + WEATHER_COUNT) % WEATHER_COUNT;
-    } else {
-      this.weather = (this.weather + 1) % WEATHER_COUNT;
-    }
+    const next = targetWeather === null
+      ? WEATHER_KINDS[(WEATHER_KINDS.indexOf(this.weather) + 1) % WEATHER_KINDS.length]
+      : migrateWeatherKind(targetWeather);
+    if (!WEATHER_KINDS.includes(next)) return;
+    this.weather = next;
     this.weatherTimer = 14.0 + this._randUnit() * 6.0;
     if (this.sandboxConfig && this.sandboxConfig.weather >= 0) this.sandboxConfig.weather = this.weather;
     if (this.weather === WeatherKind.Storm) {
@@ -4615,21 +5920,32 @@ export class ArcherSim {
   _announceWeather(weather) {
     if (weather === WeatherKind.Clear) this._showBanner('拨云见日 · 天气转晴', 1.0);
     else if (weather === WeatherKind.Rain) this._showBanner('风雨大作', 1.0);
-    else if (weather === WeatherKind.Storm) this._showBanner('雷暴来袭! 随机落雷', 1.2);
+    else if (weather === WeatherKind.Storm) this._showBanner('雷暴来袭！落雷会连锁触电', 1.2);
     else if (weather === WeatherKind.MeteorShower) this._showBanner('陨石雨降临! 随机爆炸', 1.3);
     else if (weather === WeatherKind.Snow) this._showBanner('大雪纷飞! 双方攻速降低', 1.2);
-    else if (weather === WeatherKind.Fog) this._showBanner('大雾弥漫! 行进速度降低', 1.2);
     else if (weather === WeatherKind.Tornado) this._showBanner('龙卷风来袭！小心被卷上天空', 1.3);
   }
 
   _pickRandomWeather(currentWeather = -1) {
     if (this._randUnit() < 0.4) return WeatherKind.Clear;
-    const abnormalCount = WEATHER_COUNT - 1;
-    if (currentWeather > WeatherKind.Clear) {
-      const idx = (currentWeather - 1 + 1 + (this._nextRand() % (abnormalCount - 1))) % abnormalCount;
-      return idx + 1;
+    const candidates = WEATHER_KINDS.filter(weather => weather !== WeatherKind.Clear && weather !== currentWeather);
+    return candidates[this._nextRand() % candidates.length];
+  }
+
+  _canWeatherLightningHit(unit) {
+    return unit.alive && unit.garrisonSlot < 0 && !isOutsideField(unit) && this._airExposed(unit);
+  }
+
+  _shockWeatherUnit(unit, damage) {
+    const dealt = Math.min(damage, unit.hp);
+    unit.hp -= dealt;
+    unit.hurtFlash = 0.25;
+    this._combatNumber(unit, dealt, 'magic');
+    if (unit.hp === 0) {
+      this._loseUnit(unit, false);
+    } else {
+      unit.paralyzeTimer = Math.max(unit.paralyzeTimer, 0.45);
     }
-    return 1 + (this._nextRand() % abnormalCount);
   }
 
   _updateWeather(dt) {
@@ -4640,6 +5956,7 @@ export class ArcherSim {
       this.weather = this._pickRandomWeather(prevWeather);
       if (this.weather !== prevWeather) {
         this._announceWeather(this.weather);
+        onWeatherChanged(this, this.weather, false, -1);
       }
     }
 
@@ -4674,28 +5991,22 @@ export class ArcherSim {
         this._addParticles(this.lightningX, iy, 10);
         this._emit('lightning', { x: this.lightningX, y: iy });
 
-        const zapTeam = (team) => {
-          for (let i = 0; i < TEAM_SIZE; i++) {
-            const u = team[i];
-            if (
-              u.alive &&
-              u.garrisonSlot < 0 &&
-              (u.role !== Role.DragonRider || u.flightPhase !== FlightPhase.Cruise) &&
-              Math.abs(u.x - this.lightningX) <= 16.0
-            ) {
-              const damage = Math.min(22, u.hp);
-              u.hp -= damage;
-              this._combatNumber(u, damage, 'damage');
-              u.hurtFlash = 0.25;
-              if (u.hp === 0) {
-                this._loseUnit(u, false);
-                this._addPopup(u.x, u.groundY - 24.0, '雷击!');
-              }
+        const struck = new Set();
+        let origin = null;
+        let closest = Infinity;
+        for (const team of [this.leftTeam, this.rightTeam]) {
+          for (const unit of team) {
+            const distance = Math.abs(unit.x - this.lightningX);
+            if (distance > 16.0 || !this._canWeatherLightningHit(unit)) continue;
+            struck.add(unit);
+            if (distance < closest) {
+              origin = unit;
+              closest = distance;
             }
+            this._shockWeatherUnit(unit, 22);
           }
-        };
-        zapTeam(this.leftTeam);
-        zapTeam(this.rightTeam);
+        }
+        if (origin) triggerChainLightning(this, null, origin, 22, struck);
       }
     }
 
@@ -4762,7 +6073,9 @@ export class ArcherSim {
               }
               u.hurtFlash = 0.28;
               const push = u.x >= m.x ? 1.0 : -1.0;
-              u.x = Math.max(42.0, Math.min(358.0, u.x + push * 6.0 * (1.0 - dist / (m.radius + 4.0))));
+              const nextX = Math.max(42.0, Math.min(358.0, u.x + push * 6.0 * (1.0 - dist / (m.radius + 4.0))));
+              if (u.role === Role.DragonRider || u.tornado.lift >= EARTH_WALL_HEIGHT) u.x = nextX;
+              else this._moveGroundUnit(u, nextX);
               if (u.hp === 0) {
                 this._loseUnit(u, false);
                 this._addPopup(u.x, u.groundY - 24.0, '陨石!');
@@ -4872,13 +6185,17 @@ export class ArcherSim {
           if (holding) continue;
         }
         flight.dragonHeld = false;
-        flight.dropSpeed += 185 * dt;
-        flight.lift = Math.max(0, flight.lift - flight.dropSpeed * dt);
-        flight.drift *= Math.max(0, 1 - 3 * dt);
+        flight.lift = Math.max(0, flight.lift - (flight.dropSpeed + 0.5 * GRAVITY * dt) * dt);
+        flight.dropSpeed += GRAVITY * dt;
         if (flight.lift === 0) {
           flight.dropSpeed = 0;
           flight.dragonCarrier = 0;
+          if (isOutsideField(unit)) {
+            this._leaveField(unit);
+            continue;
+          }
           this._landThrownUnit(unit, riderGrab ? 16 : 22, riderGrab);
+          unit.laneOffset += flight.drift;
           flight.drift = 0;
         }
         continue;
@@ -4895,11 +6212,21 @@ export class ArcherSim {
         unit.x += (orbitX - unit.x) * blend;
         flight.drift += (Math.sin(angle) * radius * 0.48 - flight.drift) * blend;
       } else {
-        if (flight.slot >= 0 && flight.lift >= 42 && this.state === RunState.Fighting && this._tryThrowToStands(unit, 8, false)) continue;
+        if (flight.slot >= 0 && flight.lift >= 42 && this.state === RunState.Fighting && this._tryThrowToStands(unit)) continue;
+        if (flight.slot >= 0 && unit.role === Role.DragonRider) {
+          flight.lift += Math.max(0, unit.groundY - unit.flightY);
+          unit.flightY = unit.groundY;
+        }
         flight.slot = -1;
-        flight.lift = Math.max(0, flight.lift - 29 * dt);
-        flight.drift *= Math.max(0, 1 - dt * 1.5);
+        flight.lift = Math.max(0, flight.lift - (flight.fallSpeed + 0.5 * GRAVITY * dt) * dt);
+        flight.fallSpeed += GRAVITY * dt;
         if (flight.lift === 0) {
+          flight.fallSpeed = 0;
+          if (isOutsideField(unit)) {
+            this._leaveField(unit);
+            continue;
+          }
+          unit.laneOffset += flight.drift;
           flight.drift = 0;
           unit.deployDust = 0.2;
         }
@@ -4992,7 +6319,137 @@ export class ArcherSim {
     }
   }
 
-  update(dt) {
+  _updatePriestUnit(p, team, _side, dt) {
+    const pc = this._reworkCfg.priest;
+    p.protectionCooldown = 999;
+    p.wallCooldown = 999;
+    p.atkBuffCooldown = 999;
+    p._bPriestAtkCd = Math.max(0, (p._bPriestAtkCd || 0) - dt);
+    p._bPriestMoveCd = Math.max(0, (p._bPriestMoveCd || 0) - dt);
+    p._bPriestRangeCd = Math.max(0, (p._bPriestRangeCd || 0) - dt);
+    if (p.reloadTimer > 0) return;
+
+    const allies = [];
+    for (let j = 0; j < TEAM_SIZE; j++) {
+      const ally = team[j];
+      if (!ally.alive || ally.garrisonSlot >= 0 || ally === p) continue;
+      if (Math.abs(ally.x - p.x) <= pc.supportRange) allies.push(ally);
+    }
+    if (allies.length === 0) return;
+
+    if (p.cleanseCooldown <= 0) {
+      const debuffed = allies.filter((a) => this._hasDebuff && this._hasDebuff(a));
+      if (debuffed.length > 0) {
+        const count = Math.min(pc.maxBuffTargets, debuffed.length);
+        for (let i = 0; i < count; i++) this._cleanseUnit(debuffed[i]);
+        p.cleanseCooldown = pc.cleanseCooldown;
+        p.reloadTimer = pc.attackInterval;
+        return;
+      }
+    }
+    if (p.healCooldown <= 0) {
+      let wounded = null;
+      for (const ally of allies) {
+        if (ally.healLockout > 0 || ally.hp >= ally.maxHp * 0.85) continue;
+        if (!wounded || ally.hp / ally.maxHp < wounded.hp / wounded.maxHp) wounded = ally;
+      }
+      if (wounded) {
+        this._healUnit(wounded, pc.healAmount, p);
+        wounded.healLockout = pc.healLockout;
+        wounded.healFlash = 0.4;
+        p.healCooldown = pc.healCooldown;
+        p.reloadTimer = pc.attackInterval;
+        return;
+      }
+    }
+    if (p._bPriestAtkCd <= 0) {
+      let buffed = 0;
+      for (const ally of allies) {
+        if (buffed >= pc.maxBuffTargets) break;
+        ally._bAtkBuffTimer = Math.max(ally._bAtkBuffTimer || 0, pc.atkSpdDuration);
+        buffed++;
+      }
+      if (buffed > 0) {
+        p._bPriestAtkCd = pc.atkSpdCooldown;
+        p.reloadTimer = pc.attackInterval;
+        return;
+      }
+    }
+    if (p._bPriestMoveCd <= 0) {
+      let buffed = 0;
+      for (const ally of allies) {
+        if (buffed >= pc.maxBuffTargets) break;
+        ally._bMoveBuffTimer = Math.max(ally._bMoveBuffTimer || 0, pc.moveSpdDuration);
+        buffed++;
+      }
+      if (buffed > 0) {
+        p._bPriestMoveCd = pc.moveSpdCooldown;
+        p.reloadTimer = pc.attackInterval;
+        return;
+      }
+    }
+    if (p._bPriestRangeCd <= 0) {
+      let buffed = 0;
+      for (const ally of allies) {
+        if (buffed >= pc.maxBuffTargets) break;
+        ally._bRangeBuffTimer = Math.max(ally._bRangeBuffTimer || 0, pc.rangeDuration);
+        buffed++;
+      }
+      if (buffed > 0) {
+        p._bPriestRangeCd = pc.rangeCooldown;
+        p.reloadTimer = pc.attackInterval;
+      }
+    }
+  }
+
+  _updateReworkUnits(dt) {
+    if (!this._reworkCfg) return;
+    for (let side = 0; side < 2; side++) {
+      const team = side === 0 ? this.leftTeam : this.rightTeam;
+      for (let i = 0; i < TEAM_SIZE; i++) {
+        const u = team[i];
+        if (!u.alive) continue;
+        if (this._reworkCfg.disableShield) {
+          u.protectionHp = 0;
+          u.protectionTimer = 0;
+          u.protectionCooldown = 999;
+        }
+        u._bAtkBuffTimer = Math.max(0, (u._bAtkBuffTimer || 0) - dt);
+        u._bMoveBuffTimer = Math.max(0, (u._bMoveBuffTimer || 0) - dt);
+        u._bRangeBuffTimer = Math.max(0, (u._bRangeBuffTimer || 0) - dt);
+        if (u.role === Role.Priest || (u.role === Role.Mage && u._mageClass === 'priest')) {
+          this._updatePriestUnit(u, team, side, dt);
+        } else if (u.role === Role.Warlock) {
+          u.healCooldown = 999;
+          u.cleanseCooldown = 999;
+          u.wallCooldown = 999;
+          u.atkBuffCooldown = 999;
+        }
+        const prev = this._prevReload.get(u) ?? 0;
+        const curr = u.reloadTimer || 0;
+        if (curr > prev + 0.12 && !u.isTroll && (u._bAtkBuffTimer || 0) > 0) {
+          u.reloadTimer = Math.max(0.08, curr * this._reworkCfg.priest.atkSpdIntervalMult);
+        }
+        this._prevReload.set(u, u.reloadTimer || 0);
+      }
+    }
+    if (this._reworkCfg.maxTornadoes && Array.isArray(this.tornadoes)) {
+      let activeCount = 0;
+      for (let i = 0; i < this.tornadoes.length; i++) {
+        const tn = this.tornadoes[i];
+        if (!tn || !tn.active) continue;
+        activeCount++;
+        if (activeCount > this._reworkCfg.maxTornadoes) {
+          tn.active = false;
+        } else if (this._reworkCfg.tornadoExtraDecay) {
+          tn.life = Math.max(0, (tn.life || 0) - this._reworkCfg.tornadoExtraDecay * dt);
+          if (tn.life <= 0) tn.active = false;
+        }
+      }
+    }
+  }
+
+  update(dt, autoAdvanceRound = true) {
     if (this.paused) return;
     if (!Number.isFinite(dt) || dt <= 0) return;
 
@@ -5015,6 +6472,8 @@ export class ArcherSim {
       }
       this._updateCommanders(dt);
       this._updateStrategies(dt);
+      updateCommandersRuntime(this, dt);
+      if (Math.floor(previousTime / 2) < Math.floor(this.battleTime / 2)) this._pulseElementalTerrain();
       this.windDriftTimer -= dt;
       if (this.windDriftTimer <= 0.0) {
         this.windDriftTimer = 20.0 + this._randUnit() * 5.0;
@@ -5033,7 +6492,9 @@ export class ArcherSim {
         this._updateCatapult(this.rightCatapult, false, dt);
         this._updateCatapult(this.leftCatapult, true, dt);
       }
+      this._updateReworkUnits(dt);
       this._updateDragon(dt);
+      this._updateFieldSpectators(dt);
       this._updateArrows(dt);
       this._updateCrowdStones(dt);
       this._updateReinforcements(dt);
@@ -5057,15 +6518,15 @@ export class ArcherSim {
         this.stateTimer = 5.0;
         this._emit('game_over', { round: this.currentRound, score: this.currentScore });
       }
-    } else if (this.state === RunState.RoundWin) {
-      this.stateTimer -= dt;
-      if (this.stateTimer <= 0.0) {
-        this.startRound(this.currentRound + 1);
+    } else {
+      // Let displayed skill durations finish during settlement without running combat effects.
+      for (const commander of this.commanderState) {
+        commander.skillActiveTimer = Math.max(0, commander.skillActiveTimer - dt);
       }
-    } else if (this.state === RunState.GameOver || this.state === RunState.Draw) {
-      this.stateTimer -= dt;
-      if (this.stateTimer <= 0.0) {
-        this.startRound(this.currentRound + 1);
+      this.stateTimer = Math.max(0, this.stateTimer - dt);
+      if (autoAdvanceRound && this.stateTimer === 0) {
+        const next = this.prepareRematch();
+        this.startRound(next.round, next.commanders);
       }
     }
   }

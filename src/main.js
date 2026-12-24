@@ -1,16 +1,26 @@
 import { ArcherSim } from './simulation.js';
-import { BattleScene3D } from './scene3d.js';
+import { BattleScene3D, BATTLEFIELD_INTRO_DURATION } from './scene3d.js';
 import { GameAudio } from './audio.js';
-import { GameUI, RECRUIT_HOTKEYS, STRATEGY_HOTKEYS } from './ui.js';
-import { RunState } from './constants.js';
+import { GameUI, RECRUIT_HOTKEYS, ROLE_BADGES, STRATEGY_HOTKEYS } from './ui.js';
+import { ARROW_MAGIC_ELEMENT, MAGIC_ELEMENT_META, RunState } from './constants.js';
+import { COMMANDERS } from './commanders.js';
+
+const COMMANDER_IDS = new Set(COMMANDERS.map((c) => c.id));
+
+function pickRandomCommanderId(excludeId = null) {
+  if (!COMMANDERS.length) return 'barton';
+  const pool = excludeId && COMMANDERS.length > 1
+    ? COMMANDERS.filter((c) => c.id !== excludeId)
+    : COMMANDERS;
+  const idx = Math.floor(Math.random() * pool.length);
+  return pool[idx]?.id || COMMANDERS[0].id;
+}
 
 const BEST_SCORE_KEY = 'archer_duel_3d_best_score';
 const QUALITY_KEY = 'archer_duel_3d_quality';
 const AUDIO_SETTINGS_KEY = 'archer_duel_3d_audio';
 const SAVE_KEY = 'archer_duel_3d_save_v1';
-const AUTO_HIDE_HUD_KEY = 'archer_duel_3d_auto_hide_hud';
 const SHOW_FPS_KEY = 'archer_duel_3d_show_fps';
-const AUTO_HIDE_HUD_MS = 30000;
 const SETTINGS_KEY = 'archer_duel_3d_settings_v1';
 const ROUND_WINS_KEY = 'archer_duel_3d_round_wins_v1';
 const MAX_SUBSTEP = 1 / 60;
@@ -22,8 +32,8 @@ const SPEED_LEVELS = [1, 2, 4];
 const CAMERA_PRESETS = ['overview', 'left', 'right', 'cinematic', 'smart', 'scoreboard'];
 const CAMERA_SPEEDS = [0, 1, 2];
 const DIFFICULTY_LEVELS = ['easy', 'normal', 'hard', 'hell'];
-const ARROW_ELEMENTS = [-1, 1, 3, 4];
-const MAGIC_ELEMENTS = [-1, 0, 1, 2, 3, 4];
+const ARROW_ELEMENTS = [-1, ...Object.keys(ARROW_MAGIC_ELEMENT).map(Number)];
+const MAGIC_ELEMENTS = [-1, ...MAGIC_ELEMENT_META.map(element => element.id)];
 const MANUAL_ORDERS = ['auto', 'attack', 'defend', 'focus', 'retreat'];
 const MANUAL_FORMATIONS = [-1, 0, 1, 2, 3];
 
@@ -94,22 +104,6 @@ function hasLocalSave() {
   }
 }
 
-function loadAutoHideHud() {
-  try {
-    return window.localStorage.getItem(AUTO_HIDE_HUD_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function saveAutoHideHud(enabled) {
-  try {
-    window.localStorage.setItem(AUTO_HIDE_HUD_KEY, enabled ? '1' : '0');
-  } catch {
-    // Ignore storage errors
-  }
-}
-
 function loadShowFps() {
   try {
     return window.localStorage.getItem(SHOW_FPS_KEY) === '1';
@@ -164,6 +158,8 @@ function loadUserSettings() {
     magicElement: -1,
     manualOrder: 'auto',
     manualFormation: -1,
+    playerCommanderId: COMMANDERS[0]?.id || 'barton',
+    enemyCommanderId: 'random',
   };
   try {
     const raw = JSON.parse(window.localStorage.getItem(SETTINGS_KEY) || 'null');
@@ -178,6 +174,8 @@ function loadUserSettings() {
       magicElement: MAGIC_ELEMENTS.includes(raw.magicElement) ? raw.magicElement : defaults.magicElement,
       manualOrder: MANUAL_ORDERS.includes(raw.manualOrder) ? raw.manualOrder : defaults.manualOrder,
       manualFormation: MANUAL_FORMATIONS.includes(raw.manualFormation) ? raw.manualFormation : defaults.manualFormation,
+      playerCommanderId: COMMANDER_IDS.has(raw.playerCommanderId) ? raw.playerCommanderId : defaults.playerCommanderId,
+      enemyCommanderId: (raw.enemyCommanderId === 'random' || COMMANDER_IDS.has(raw.enemyCommanderId)) ? raw.enemyCommanderId : defaults.enemyCommanderId,
     };
   } catch {
     return defaults;
@@ -213,6 +211,12 @@ function bootstrap() {
   }
 
   const savedSettings = loadUserSettings();
+  const urlCommander = new URLSearchParams(window.location.search).get('commander');
+  let playerCommanderId = (urlCommander && COMMANDER_IDS.has(urlCommander))
+    ? urlCommander
+    : pickRandomCommanderId();
+  let enemyAutoRandom = false;
+  let enemyCommanderId = pickRandomCommanderId(playerCommanderId);
   let speedMultiplier = savedSettings.speedMultiplier;
   let cameraPreset = savedSettings.cameraPreset;
   let cameraSpeed = savedSettings.cameraSpeed;
@@ -230,9 +234,8 @@ function bootstrap() {
   let smoothedFps = 0;
   let hasSave = hasLocalSave();
   let autoAiLeft = savedSettings.autoAiLeft;
-  let autoHideHud = loadAutoHideHud();
+  let hudMinimized = false;
   let showFps = loadShowFps();
-  let lastActivityTime = performance.now();
   let lastSavedBest = loadBestScore();
   let lastSavedRoundWins = loadRoundWins();
   let deferredInstallPrompt = null;
@@ -250,6 +253,9 @@ function bootstrap() {
   }
 
   let scene = null;
+  let ui = null;
+  let roundIntro = null;
+  let battlefieldIntro = null;
   const audio = new GameAudio();
   const savedAudio = loadAudioSettings();
   if (savedAudio) {
@@ -270,6 +276,8 @@ function bootstrap() {
     onEvent: (type, payload) => {
       audio.handleEvent(type, payload);
       scene?.handleEvent?.(type, payload);
+      if (type === 'unit_die') ui?.showUnitSoul(payload.side, payload.role, sim.roundGeneration);
+      if (type === 'commander_skill' && payload.cast) ui?.showCommanderCast(sim, payload.side, payload.commanderId);
     },
   });
 
@@ -278,6 +286,18 @@ function bootstrap() {
   const restoreAutoAi = () => {
     sim.setAutoStrategy(0, autoAiLeft);
     sim.setAutoRecruit(0, autoAiLeft);
+  };
+
+  const applyCommanders = () => {
+    sim.setCommanders(playerCommanderId, enemyCommanderId);
+    sim.setAutoRandomEnemyCommander?.(enemyAutoRandom);
+  };
+
+  const syncCommanderSelection = () => {
+    playerCommanderId = sim.getCommander(0) ?? playerCommanderId;
+    enemyCommanderId = sim.getCommander(1) ?? enemyCommanderId;
+    if (playerCommanderId === enemyCommanderId) enemyCommanderId = pickRandomCommanderId(playerCommanderId);
+    ui.setCommanders(playerCommanderId, enemyCommanderId, { enemyAutoRandom });
   };
 
   const persistSettings = () => {
@@ -291,6 +311,8 @@ function bootstrap() {
       magicElement: sim.magicElementOverride?.[0] ?? -1,
       manualOrder: sim.manualOrder?.[0] || 'auto',
       manualFormation: sim.manualFormation?.[0] ?? -1,
+      playerCommanderId,
+      enemyCommanderId: enemyAutoRandom ? 'random' : enemyCommanderId,
     });
   };
 
@@ -308,9 +330,27 @@ function bootstrap() {
     sim.roundWins[1] = lastSavedRoundWins[1];
   };
 
+  const showRoundIntro = (matchup, startRound) => {
+    const duration = ui.showMatchup(matchup);
+    roundIntro = { matchup, startRound, startedAt: performance.now(), duration };
+  };
+
+  const showRematch = () => {
+    if (roundIntro) return;
+    const matchup = sim.prepareRematch();
+    if (matchup) showRoundIntro(matchup, true);
+  };
+
+  const startBattlefieldIntro = (animateMatchupExit = false) => {
+    roundIntro = null;
+    ui.hideMatchup({ animate: animateMatchupExit });
+    battlefieldIntro = 0;
+  };
+
   const resetRun = (options) => {
     sim.setPaused(false);
     sim.resetRun(options);
+    startBattlefieldIntro();
     restoreAutoAi();
     syncRoundWins();
   };
@@ -338,7 +378,7 @@ function bootstrap() {
     }
   };
 
-  const ui = new GameUI(hudRoot, {
+  ui = new GameUI(hudRoot, {
     onStartGame: (enableSound) => {
       if (!titleScreenActive) return;
       titleScreenActive = false;
@@ -354,10 +394,66 @@ function bootstrap() {
       ui.setSfxMuted(audio.isMuted());
       ui.setBgmEnabled(audio.isBgmEnabled());
       ui.hideTitleScreen();
-      lastActivityTime = performance.now();
+      applyCommanders();
       sim.begin(lastSavedBest);
       restoreRoundWins();
       restoreAutoAi();
+      syncCommanderSelection();
+      persistSettings();
+      const commanders = sim.commanders.slice();
+      showRoundIntro({ round: sim.currentRound, winner: null, previous: null, commanders }, false);
+    },
+    onSetPlayerCommander: (id) => {
+      if (id === 'random') id = pickRandomCommanderId(enemyCommanderId);
+      if (!COMMANDER_IDS.has(id)) return;
+      if (!sim.setCommander(0, id)) {
+        ui.showNotice('两席不能使用同一位统帅');
+        return;
+      }
+      playerCommanderId = id;
+      ui.setCommanders?.(playerCommanderId, enemyCommanderId, { enemyAutoRandom });
+      persistSettings();
+    },
+    onSetEnemyCommander: (id) => {
+      if (id === 'random') {
+        enemyAutoRandom = true;
+        enemyCommanderId = pickRandomCommanderId(playerCommanderId);
+        sim.setCommander?.(1, enemyCommanderId);
+        sim.setAutoRandomEnemyCommander?.(true);
+        ui.setCommanders?.(playerCommanderId, enemyCommanderId, { enemyAutoRandom });
+        persistSettings();
+        return;
+      }
+      if (!COMMANDER_IDS.has(id)) return;
+      if (!sim.setCommander(1, id)) {
+        ui.showNotice('两席不能使用同一位统帅');
+        return;
+      }
+      enemyAutoRandom = false;
+      enemyCommanderId = id;
+      ui.setCommanders?.(playerCommanderId, enemyCommanderId, { enemyAutoRandom });
+      persistSettings();
+    },
+    onToggleEnemyAutoRandom: (enabled) => {
+      enemyAutoRandom = Boolean(enabled);
+      sim.setAutoRandomEnemyCommander?.(enemyAutoRandom);
+      ui.setCommanders?.(playerCommanderId, enemyCommanderId, { enemyAutoRandom });
+      persistSettings();
+    },
+    onRandomizeBothCommanders: () => {
+      playerCommanderId = pickRandomCommanderId();
+      enemyCommanderId = pickRandomCommanderId(playerCommanderId);
+      applyCommanders();
+      ui.setCommanders?.(playerCommanderId, enemyCommanderId, { enemyAutoRandom });
+      persistSettings();
+    },
+    onMatchupTick: (side) => audio.playMatchupTick?.(side),
+    onMatchupLock: (finalLock) => audio.playMatchupLock?.(finalLock),
+    onCastCommanderSkill: () => {
+      audio.unlock();
+      if (sim.castCommanderSkill?.(0)) {
+        ui.flashAction('commanderSkill');
+      }
     },
     onVolleyBoost: () => activateAction('volley', sim.triggerVolleyBoost),
     onCastleFireRain: () => activateAction('fireRain', sim.triggerCastleFireRain),
@@ -463,6 +559,16 @@ function bootstrap() {
         window.alert('无法切换全屏，请检查浏览器权限或尝试按 F11 切换全屏。');
       }
     },
+    onMinimizeHud: () => {
+      audio.unlock();
+      hudMinimized = true;
+      ui.setHudMode('minimized');
+    },
+    onRestoreHud: () => {
+      audio.unlock();
+      hudMinimized = false;
+      ui.setHudMode('expanded');
+    },
     onInstallApp: async () => {
       audio.unlock();
       if (deferredInstallPrompt) {
@@ -481,15 +587,6 @@ function bootstrap() {
         '• Android Chrome：点击右上角菜单，选择“安装应用”或“添加到主屏幕”。'
       );
     },
-    onToggleAutoHideHud: () => {
-      audio.unlock();
-      autoHideHud = !autoHideHud;
-      saveAutoHideHud(autoHideHud);
-      lastActivityTime = performance.now();
-      ui.setAutoHideHud(autoHideHud);
-      if (!autoHideHud) ui.setHudHidden(false);
-      ui.showNotice?.(autoHideHud ? '已开启：30秒无操作自动移出信息面板' : '已关闭：信息面板保持显示');
-    },
     onToggleShowFps: () => {
       audio.unlock();
       showFps = !showFps;
@@ -501,7 +598,6 @@ function bootstrap() {
       autoAiLeft = !autoAiLeft;
       restoreAutoAi();
       ui.setAutoAi(autoAiLeft);
-  ui.setAutoHideHud(autoHideHud);
     },
     onRecruitUnit: (role) => {
       audio.unlock();
@@ -526,6 +622,7 @@ function bootstrap() {
       sim.castStrategy(0, strategyId);
     },
     onSetManualOrder: (order) => { audio.unlock(); sim.setManualOrder(0, order); persistSettings(); },
+    onSetRoleOrder: (side, role, order) => { audio.unlock(); sim.setRoleOrder(side, role, order); },
     onSetFormation: (doctrine) => { audio.unlock(); sim.setFormation(0, doctrine === 'auto' ? -1 : Number(doctrine)); persistSettings(); },
     onSetDifficulty: (difficulty) => {
       audio.unlock();
@@ -540,6 +637,7 @@ function bootstrap() {
       audio.unlock();
       sim.setPaused(false);
       sim.startSandbox(config);
+      startBattlefieldIntro();
       restoreAutoAi();
       ui.showNotice?.('已开始自定义沙盒');
     },
@@ -547,6 +645,7 @@ function bootstrap() {
       audio.unlock();
       sim.setPaused(false);
       sim.stopSandbox();
+      startBattlefieldIntro();
       restoreAutoAi();
       syncRoundWins();
       ui.showNotice?.('已开始战役');
@@ -557,6 +656,7 @@ function bootstrap() {
       sim.setPaused(false);
       if (sim.sandboxConfig) sim.stopSandbox();
       else sim.resetRun();
+      startBattlefieldIntro();
       restoreAutoAi();
       persistSettings();
       syncRoundWins();
@@ -577,7 +677,12 @@ function bootstrap() {
     onLoadGame: () => {
       try {
         const save = JSON.parse(window.localStorage.getItem(SAVE_KEY) || 'null');
+        const savedCommanders = save?.battle?.state?.commanders;
+        const sameCommander = COMMANDER_IDS.has(savedCommanders?.[0]) && savedCommanders[0] === savedCommanders[1];
         if (!save || save.version !== 1 || !sim.importState(save.battle)) throw new Error('Invalid save');
+        roundIntro = null;
+        ui.hideMatchup();
+        battlefieldIntro = sim.state === RunState.Fighting && sim.battleTime === 0 ? 0 : null;
         autoAiLeft = typeof save.autoAiLeft === 'boolean' ? save.autoAiLeft : Boolean(sim.autoStrategy[0]);
         restoreAutoAi();
         sim.highScore = Math.max(sim.highScore, lastSavedBest);
@@ -594,12 +699,13 @@ function bootstrap() {
         ui.setCameraPreset(cameraPreset);
         ui.setCameraSpeed(cameraSpeed);
         ui.setAutoAi(autoAiLeft);
-  ui.setAutoHideHud(autoHideHud);
         ui.setArrowElement(sim.arrowElementOverride?.[0] ?? -1);
         ui.setMagicElement(sim.magicElementOverride?.[0] ?? -1);
+        enemyAutoRandom = Boolean(sim.autoRandomEnemyCommander);
+        syncCommanderSelection();
         persistSettings();
         syncRoundWins();
-        ui.showNotice?.('战斗进度已恢复');
+        ui.showNotice(sameCommander ? '旧存档双方统帅相同，已更换一席并重新布阵' : '战斗进度已恢复');
         return true;
       } catch {
         ui.showNotice?.('无法读取战斗存档');
@@ -608,17 +714,12 @@ function bootstrap() {
     },
     onContinue: () => {
       audio.unlock();
-      if (sim.state === RunState.RoundWin) {
-        sim.startRound((sim.currentRound || 1) + 1);
-      } else {
-        resetRun({ keepRoundWins: true });
-      }
-      sim.setPaused(false);
-      restoreAutoAi();
+      showRematch();
     },
   });
 
   // Start simulation paused with empty battlefield behind the blurred title screen
+  applyCommanders();
   sim.begin(lastSavedBest);
   restoreRoundWins();
   sim.setDifficulty(savedSettings.difficulty);
@@ -645,10 +746,13 @@ function bootstrap() {
   ui.setBgmEnabled(audio.isBgmEnabled());
   ui.setBgmVolume(audio.getBgmVolume());
   ui.setAutoAi(autoAiLeft);
-  ui.setAutoHideHud(autoHideHud);
   ui.setShowFps(showFps);
   ui.setArrowElement(savedSettings.arrowElement);
   ui.setMagicElement(savedSettings.magicElement);
+  ui.setCommanders?.(playerCommanderId, enemyCommanderId, { enemyAutoRandom });
+  if (urlCommander && COMMANDER_IDS.has(urlCommander)) {
+    persistSettings();
+  }
   if (ui.refs.titleAudioCheck) {
     ui.refs.titleAudioCheck.checked = !(audio.isMuted() && !audio.isBgmEnabled());
   }
@@ -685,13 +789,6 @@ function bootstrap() {
   window.addEventListener('pointerdown', unlockAudioOnce, { once: true, passive: true });
   window.addEventListener('keydown', unlockAudioOnce, { once: true, passive: true });
 
-  const onUserActivity = () => {
-    lastActivityTime = performance.now();
-    ui.setHudHidden(false);
-  };
-  for (const evt of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart']) {
-    window.addEventListener(evt, onUserActivity, { passive: true });
-  }
 
   // Keyboard shortcuts
   const presetKeyMap = {
@@ -700,11 +797,13 @@ function bootstrap() {
     '3': 'right',
     '4': 'cinematic',
     '5': 'smart',
+    '6': 'scoreboard',
   };
 
   const recruitKeyMap = {};
   RECRUIT_HOTKEYS.forEach((hk, idx) => {
-    recruitKeyMap[hk.toLowerCase()] = idx;
+    const badge = ROLE_BADGES[idx];
+    if (badge) recruitKeyMap[hk.toLowerCase()] = badge.role;
   });
 
   const strategyKeyMap = {};
@@ -732,6 +831,10 @@ function bootstrap() {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (roundIntro || battlefieldIntro !== null) {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
+      return;
+    }
     if (ui.isTitleOpen?.()) {
       if (e.key === 'Enter' && !e.repeat) {
         e.preventDefault();
@@ -757,6 +860,12 @@ function bootstrap() {
       return;
     }
     if (e.repeat) return;
+
+    if (e.key === 'Escape' && hudMinimized) {
+      hudMinimized = false;
+      ui.setHudMode('expanded');
+      return;
+    }
 
     audio.unlock();
     const key = e.key.toLowerCase();
@@ -798,7 +907,6 @@ function bootstrap() {
       restoreAutoAi();
       ui.setAutoAi(autoAiLeft);
       persistSettings();
-  ui.setAutoHideHud(autoHideHud);
     } else if (key === 'z') {
       activateAction('volley', sim.triggerVolleyBoost);
     } else if (key === 'x') {
@@ -807,6 +915,9 @@ function bootstrap() {
       activateAction('gust', sim.triggerGustShift);
     } else if (key === 'v') {
       activateAction('tornado', sim.triggerTornado);
+    } else if (key === 'b') {
+      audio.unlock();
+      if (sim.castCommanderSkill?.(0)) ui.flashAction('commanderSkill');
     } else if (!autoAiLeft && !e.repeat && Object.prototype.hasOwnProperty.call(recruitKeyMap, key)) {
       if (sim.recruitUnit(0, recruitKeyMap[key])) {
         ui.flashRecruit(recruitKeyMap[key]);
@@ -880,23 +991,37 @@ function bootstrap() {
     lastTime = now;
 
     const menuOpen = ui.isMenuOpen?.() ?? false;
-    const canAutoHide = autoHideHud && !titleScreenActive && !menuOpen && !sim.paused && sim.state === RunState.Fighting;
-    if (!canAutoHide) {
-      lastActivityTime = now;
-      ui.setHudHidden(false);
-    } else if (now - lastActivityTime >= AUTO_HIDE_HUD_MS) {
-      ui.setHudHidden(true);
+    if (titleScreenActive || menuOpen) {
+      hudMinimized = false;
+      ui.setHudMode('expanded');
+    } else {
+      ui.setHudMode(battlefieldIntro !== null ? 'hidden' : hudMinimized ? 'minimized' : 'expanded');
     }
-    const running = !sim.paused && !menuOpen;
+    if (roundIntro) {
+      const introElapsed = now - roundIntro.startedAt;
+      if (introElapsed >= roundIntro.duration) {
+        const { matchup, startRound } = roundIntro;
+        if (startRound) {
+          sim.startRound(matchup.round, matchup.commanders);
+          syncCommanderSelection();
+        }
+        sim.setPaused(false);
+        restoreAutoAi();
+        startBattlefieldIntro(true);
+      } else ui.updateMatchup(introElapsed);
+    }
+    const startingRound = roundIntro !== null || battlefieldIntro !== null;
+    const running = !sim.paused && !menuOpen && !startingRound;
     if (running) {
       accumulator += rawDt * speedMultiplier;
       while (accumulator + 1e-9 >= MAX_SUBSTEP) {
-        sim.update(MAX_SUBSTEP);
+        sim.update(MAX_SUBSTEP, false);
         accumulator = Math.max(0, accumulator - MAX_SUBSTEP);
       }
     } else {
       accumulator = 0;
     }
+    if (!titleScreenActive && !menuOpen && sim.state !== RunState.Fighting && sim.stateTimer === 0) showRematch();
 
     const sampleElapsed = elapsed > 0 && elapsed <= 250 ? elapsed : 0;
     if (running && sampleElapsed > 0) {
@@ -946,13 +1071,21 @@ function bootstrap() {
     syncRoundWins();
 
     audio.update(sim, rawDt);
-    if (running || now - lastSceneTime >= 1000 / 30) {
-      scene.sync(sim, Math.min((now - lastSceneTime) / 1000, 0.1));
+    if (running || battlefieldIntro !== null || now - lastSceneTime >= 1000 / 30) {
+      const introElapsed = roundIntro && !roundIntro.startRound ? 0 : battlefieldIntro;
+      const sceneDt = Math.min((now - lastSceneTime) / 1000, 0.1);
+      scene.sync(sim, sceneDt, ui.getMatchupDisplay(), introElapsed);
       lastSceneTime = now;
+      if (battlefieldIntro === BATTLEFIELD_INTRO_DURATION) {
+        battlefieldIntro = null;
+      } else if (battlefieldIntro !== null && !menuOpen) {
+        battlefieldIntro = Math.min(BATTLEFIELD_INTRO_DURATION, battlefieldIntro + sceneDt);
+      }
     }
     if (now - lastHudTime >= HUD_INTERVAL) {
       lastHudTime = now;
       ui.update(sim, {
+        startingRound,
         speed: speedMultiplier,
         cameraPreset,
         cameraSpeed,

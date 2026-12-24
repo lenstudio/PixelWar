@@ -56,17 +56,39 @@ export const ROLE_ICONS = Object.freeze({
     '<rect x="2" y="9" width="2" height="1" fill="#4ade80"/>',
   ),
   [Role.Mage]: svg(
-    '<rect x="3" y="12" width="2" height="2" fill="#78350f"/>' +
-    '<rect x="5" y="10" width="2" height="2" fill="#92400e"/>' +
-    '<rect x="7" y="8" width="2" height="2" fill="#78350f"/>' +
-    '<rect x="9" y="6" width="2" height="2" fill="#b45309"/>' +
-    '<rect x="10" y="2" width="4" height="4" fill="#0891b2"/>' +
-    '<rect x="11" y="3" width="2" height="2" fill="#67e8f9"/>' +
-    '<rect x="9" y="3" width="1" height="2" fill="#22d3ee"/>' +
-    '<rect x="11" y="1" width="2" height="1" fill="#cffafe"/>' +
-    '<rect x="14" y="3" width="1" height="2" fill="#22d3ee"/>' +
-    '<rect x="5" y="4" width="1" height="1" fill="#67e8f9"/>' +
-    '<rect x="12" y="9" width="1" height="1" fill="#a5f3fc"/>',
+    '<rect x="3" y="12" width="2" height="2" fill="#581c87"/>' +
+    '<rect x="5" y="10" width="2" height="2" fill="#6b21a8"/>' +
+    '<rect x="7" y="8" width="2" height="2" fill="#581c87"/>' +
+    '<rect x="9" y="6" width="2" height="2" fill="#7e22ce"/>' +
+    '<rect x="10" y="2" width="4" height="4" fill="#9333ea"/>' +
+    '<rect x="11" y="3" width="2" height="2" fill="#e879f9"/>' +
+    '<rect x="9" y="3" width="1" height="2" fill="#c084fc"/>' +
+    '<rect x="11" y="1" width="2" height="1" fill="#f5d0fe"/>' +
+    '<rect x="14" y="3" width="1" height="2" fill="#c084fc"/>' +
+    '<rect x="5" y="4" width="1" height="1" fill="#f472b6"/>' +
+    '<rect x="12" y="9" width="1" height="1" fill="#d8b4fe"/>',
+  ),
+  [Role.Infantry]: svg(
+    '<rect x="2" y="12" width="2" height="2" fill="#78350f"/>' +
+    '<rect x="4" y="10" width="2" height="2" fill="#92400e"/>' +
+    '<rect x="6" y="8" width="2" height="2" fill="#b45309"/>' +
+    '<rect x="8" y="6" width="2" height="2" fill="#78350f"/>' +
+    '<rect x="10" y="4" width="2" height="2" fill="#0284c7"/>' +
+    '<rect x="11" y="2" width="3" height="3" fill="#38bdf8"/>' +
+    '<rect x="13" y="1" width="2" height="2" fill="#e0f2fe"/>' +
+    '<rect x="9" y="3" width="2" height="1" fill="#7dd3fc"/>' +
+    '<rect x="4" y="11" width="1" height="1" fill="#facc15"/>',
+  ),
+  [Role.Priest]: svg(
+    '<rect x="7" y="6" width="2" height="9" fill="#92400e"/>' +
+    '<rect x="6" y="13" width="4" height="2" fill="#ca8a04"/>' +
+    '<rect x="7" y="1" width="2" height="6" fill="#fde047"/>' +
+    '<rect x="4" y="3" width="8" height="2" fill="#fde047"/>' +
+    '<rect x="7" y="3" width="2" height="2" fill="#fef9c3"/>' +
+    '<rect x="6" y="2" width="1" height="1" fill="#ffffff"/>' +
+    '<rect x="9" y="2" width="1" height="1" fill="#ffffff"/>' +
+    '<rect x="3" y="3" width="1" height="2" fill="#facc15"/>' +
+    '<rect x="12" y="3" width="1" height="2" fill="#facc15"/>',
   ),
   [Role.DragonRider]: svg(
     '<rect x="2" y="5" width="3" height="2" fill="#86198f"/>' +
@@ -375,6 +397,20 @@ export const UI_ICONS = Object.freeze({
     '<rect x="12" y="3" width="2" height="3" fill="#ca8a04"/>' +
     '<rect x="7" y="8" width="2" height="4" fill="#eab308"/>' +
     '<rect x="4" y="12" width="8" height="2" fill="#a16207"/>',
+  ),
+  minimize: svg(
+    '<rect x="2" y="9" width="12" height="4" fill="#1e293b"/>' +
+    '<rect x="3" y="10" width="10" height="2" fill="#e2e8f0"/>' +
+    '<rect x="3" y="10" width="10" height="1" fill="#ffffff"/>',
+  ),
+  restore: svg(
+    '<rect x="2" y="3" width="12" height="10" fill="#1e293b"/>' +
+    '<rect x="3" y="4" width="10" height="8" fill="#cbd5e1"/>' +
+    '<rect x="4" y="6" width="8" height="5" fill="#1e293b"/>' +
+    '<rect x="4" y="4" width="8" height="1" fill="#ffffff"/>' +
+    '<rect x="7" y="7" width="2" height="1" fill="#e2e8f0"/>' +
+    '<rect x="6" y="8" width="4" height="1" fill="#e2e8f0"/>' +
+    '<rect x="7" y="9" width="2" height="1" fill="#94a3b8"/>',
   ),
 });
 
