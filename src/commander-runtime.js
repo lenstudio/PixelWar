@@ -590,6 +590,11 @@ export function applyPoisonStack(target, stacksToAdd, duration = 4.0, dpsPerStac
 }
 
 function spawnFreeTrollAt(sim, side, x, hpBonus = 0) {
+  if (sim.battleTime < 180) {
+    const st = getState(sim, side);
+    if (st) st.pendingTrollSpawn = { x, hpBonus };
+    return null;
+  }
   const isLeft = side === 0;
   const slot = sim._trollSlot(side);
   if (!slot) return null;
@@ -2605,6 +2610,13 @@ export function updateCommandersRuntime(sim, dt) {
     st.redHornTimer = Math.max(0, st.redHornTimer - dt);
     st.blitzTimer = Math.max(0, st.blitzTimer - dt);
     st.earthAwakenTimer = Math.max(0, st.earthAwakenTimer - dt);
+
+    // Deferred troll spawn (3-minute rule)
+    if (st.pendingTrollSpawn && sim.battleTime >= 180) {
+      const p = st.pendingTrollSpawn;
+      st.pendingTrollSpawn = null;
+      spawnFreeTrollAt(sim, side, p.x, p.hpBonus || 0);
+    }
 
     // Grom: check awakening at 45s or castle <= 60% HP
     if (id === 'grom' && st.dormant) {

@@ -1533,6 +1533,7 @@ export class ArcherSim {
     else if (active) reason = '生效中';
     else if (cooldown > 0) reason = `冷却 ${cooldown.toFixed(1)}s`;
     else if (activeCount >= 2) reason = '战术已满';
+    else if (strategyId === Strategy.SummonTroll && this.battleTime < 180.0) reason = "开局 3 分钟后才能召唤巨魔";
     else if (strategyId === Strategy.SummonTroll && !this._trollSlot(side)) reason = '没有空余出战位置';
     else if (this.strategyPoints[side] < STRATEGY_COST[strategyId]) reason = `需要 ${STRATEGY_COST[strategyId]} 战术点`;
     return { canCast: !reason, cooldown, active, reason };
