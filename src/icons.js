@@ -336,6 +336,41 @@ export const STRATEGY_ICONS = Object.freeze({
     '<rect x="3" y="9" width="4" height="1" fill="#34d399"/>' +
     '<rect x="10" y="9" width="2" height="1" fill="#10b981"/>',
   ),
+  [Strategy.Stakes]: svg(
+    '<rect x="2" y="11" width="12" height="2" fill="#78350f"/>' +
+    '<rect x="3" y="4" width="2" height="8" fill="#a16207"/>' +
+    '<rect x="3" y="4" width="1" height="8" fill="#ca8a04"/>' +
+    '<rect x="7" y="6" width="2" height="6" fill="#a16207"/>' +
+    '<rect x="7" y="6" width="1" height="6" fill="#ca8a04"/>' +
+    '<rect x="11" y="4" width="2" height="8" fill="#a16207"/>' +
+    '<rect x="11" y="4" width="1" height="8" fill="#ca8a04"/>' +
+    '<rect x="2" y="3" width="2" height="1" fill="#fef3c7"/>' +
+    '<rect x="6" y="5" width="2" height="1" fill="#fef3c7"/>' +
+    '<rect x="10" y="3" width="2" height="1" fill="#fef3c7"/>',
+  ),
+  [Strategy.DragonHarpoon]: svg(
+    '<rect x="2" y="12" width="12" height="2" fill="#7f1d1d"/>' +
+    '<rect x="3" y="13" width="12" height="2" fill="#1c1917"/>' +
+    '<rect x="7" y="3" width="2" height="10" fill="#94a3b8"/>' +
+    '<rect x="7" y="3" width="1" height="10" fill="#e2e8f0"/>' +
+    '<rect x="6" y="1" width="4" height="3" fill="#ef4444"/>' +
+    '<rect x="7" y="0" width="2" height="1" fill="#f87171"/>' +
+    '<rect x="5" y="10" width="2" height="2" fill="#64748b"/>' +
+    '<rect x="9" y="10" width="2" height="2" fill="#64748b"/>' +
+    '<rect x="4" y="2" width="2" height="2" fill="#f97316"/>' +
+    '<rect x="10" y="2" width="2" height="2" fill="#f97316"/>',
+  ),
+  [Strategy.FireWall]: svg(
+    '<rect x="2" y="13" width="12" height="2" fill="#1c1917"/>' +
+    '<rect x="3" y="6" width="2" height="7" fill="#ea580c"/>' +
+    '<rect x="6" y="4" width="2" height="9" fill="#f97316"/>' +
+    '<rect x="9" y="5" width="2" height="8" fill="#ea580c"/>' +
+    '<rect x="12" y="7" width="2" height="6" fill="#c2410c"/>' +
+    '<rect x="3" y="6" width="1" height="3" fill="#fdba74"/>' +
+    '<rect x="6" y="4" width="1" height="4" fill="#fed7aa"/>' +
+    '<rect x="9" y="5" width="1" height="3" fill="#fdba74"/>' +
+    '<rect x="12" y="7" width="1" height="2" fill="#fdba74"/>',
+  ),
 });
 
 export const UI_ICONS = Object.freeze({

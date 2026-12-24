@@ -1130,6 +1130,11 @@ export function getDamageOutgoingMult(sim, a, target, opts = {}) {
   const st = getState(sim, side);
   let mult = 1.0;
 
+  // 龙枪：弓手/法师对龙骑增伤
+  if (target && target.role === Role.DragonRider && (a.role === Role.Bow || a.role === Role.Mage)
+    && sim.isStrategyActive(side, Strategy.DragonHarpoon)) {
+    mult *= 1.6;
+  }
   if (id === 'clara' && a.role === Role.Mage) {
     mult *= 1 + COMMANDER_SPECS.clara.mageAtkPenalty;
   }

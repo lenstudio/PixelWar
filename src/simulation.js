@@ -163,6 +163,8 @@ const POPULATION_COST = ROLE_META.map((r) => r.populationCost);
 
 const STRATEGY_COST = STRATEGY_META.map((s) => s.cost);
 const STRATEGY_DURATION = STRATEGY_META.map((s) => s.duration);
+const FIRE_WALL_RADIUS = 36.0;
+const FIRE_WALL_TICK_DAMAGE = 9;
 
 const DOCTRINE_WEIGHTS = [
   [20, 10, 20, 12, 10, 15, 13], // Guard
@@ -709,6 +711,8 @@ export class ArcherSim {
     this.populationBudget = [TEAM_SIZE * 4, TEAM_SIZE * 4];
     this.reservePopulation = [INITIAL_POOL, INITIAL_POOL];
     this.strategyPoints = [30.0, 30.0];
+    this.fireWallTimer = [0.0, 0.0];
+    this.fireWallTick = [0.0, 0.0];
     this.strategyTimer = [
       new Float32Array(STRATEGY_COUNT),
       new Float32Array(STRATEGY_COUNT),
@@ -1940,6 +1944,7 @@ export class ArcherSim {
       this.thunderX[side] = 0.0;
       this.thunderFlash[side] = 0.0;
       this.strategyTimer[side].fill(0.0);
+      this.fireWallTimer[side] = 0.0;
       this.strategyLastUsed[side].fill(-100.0);
     }
 
@@ -2704,6 +2709,10 @@ export class ArcherSim {
     if (strategy === Strategy.Ambush && !this._summonAmbush(side)) return false;
 
     if (strategy === Strategy.RainDance) this._castRainDance(side);
+    if (strategy === Strategy.FireWall) {
+      this.fireWallTimer[side] = STRATEGY_DURATION[index];
+      this.fireWallTick[side] = 0.0;
+    }
 
     this.strategyPoints[side] -= STRATEGY_COST[index];
     this.strategyTimer[side][index] = STRATEGY_DURATION[index];
@@ -2880,6 +2889,31 @@ export class ArcherSim {
     const cx = this.getCastleX(side === 0);
     this._addPopup(cx, this.terrainY[clampCol(cx)] - 60.0, '祈雨');
     this._emit('rain', {});
+  }
+
+  // 火墙：中场区域，每 0.5s 对敌地面单位造成伤害并灼烧
+  _updateFireWall(side, dt) {
+    if (this.fireWallTimer[side] <= 0.0) return;
+    this.fireWallTimer[side] = Math.max(0.0, this.fireWallTimer[side] - dt);
+    this.fireWallTick[side] -= dt;
+    if (this.fireWallTick[side] > 0.0) return;
+    this.fireWallTick[side] = 0.5;
+    const enemy = side === 0 ? this.rightTeam : this.leftTeam;
+    const cx = GAME_WIDTH / 2;
+    let hit = 0;
+    for (let i = 0; i < TEAM_SIZE; i++) {
+      const e = enemy[i];
+      if (!e.alive || e.garrisonSlot >= 0 || e.role === Role.DragonRider || Math.abs(e.x - cx) > FIRE_WALL_RADIUS) continue;
+      this._damageUnit(e, FIRE_WALL_TICK_DAMAGE, side === 0, true, false, false, true, null);
+      if (e.alive) {
+        if (e.burnTicks === 0) e.burnTickTimer = 1.0;
+        e.burnTicks = Math.max(e.burnTicks, 2);
+      }
+      hit++;
+    }
+    const y = this.terrainY[clampCol(cx)] - 4.0;
+    this._emit('commander_skill', { side, commanderId: 'strategy', skillName: '火墙', x: cx, y, radius: FIRE_WALL_RADIUS, kind: 'fire_wall' });
+    if (hit > 0) this._addPopup(cx, y - 18.0, '灼烧');
   }
 
   _ambushSlots(side) {
@@ -3145,6 +3179,7 @@ export class ArcherSim {
       const enemy = side === 0 ? this.rightTeam : this.leftTeam;
       this._addStrategyPoints(side, dt);
       this._updateStrategyPulses(side, dt);
+      this._updateFireWall(side, dt);
 
       if (this.isStrategyActive(side, Strategy.Recover)) {
         this.recoveryTick[side] -= Math.min(dt, this.strategyTimer[side][Strategy.Recover]);
@@ -3310,6 +3345,18 @@ export class ArcherSim {
       const ambushSlots = this._ambushSlots(side);
       if (ambushSlots && contact) score[Strategy.Ambush] = foe[2] + foe[3] >= 3 ? 27 + 3 * (foe[2] + foe[3]) : 0;
 
+      // 拒马：敌方骑兵多或敌方铁骑生效时
+      score[Strategy.Stakes] = contact && foe[1] >= 2 ? 24 + 5 * foe[1] : 0;
+      // 龙枪：敌方龙骑在场
+      score[Strategy.DragonHarpoon] = contact && (bow >= 2 || mage >= 1) && foe[4] >= 1 ? 26 + 10 * foe[4] : 0;
+      // 火墙：中场附近敌方地面部队密集
+      let midFoes = 0;
+      for (let i = 0; i < TEAM_SIZE; i++) {
+        const e = enemy[i];
+        if (e.alive && e.garrisonSlot < 0 && e.role !== Role.DragonRider && Math.abs(e.x - GAME_WIDTH / 2) <= FIRE_WALL_RADIUS + 24) midFoes++;
+      }
+      score[Strategy.FireWall] = midFoes >= 3 ? 30 + 4 * midFoes : 0;
+
       const style = this.formation[side];
       const cmdPreferred = getPreferredStrategies(this, side);
       const preferredList = cmdPreferred && cmdPreferred.length > 0 ? cmdPreferred : PREFERRED_STRATEGIES[style];
@@ -3343,6 +3390,9 @@ export class ArcherSim {
       counter(Strategy.ArrowRain, Strategy.MagicShield);
       counter(Strategy.Thunder, Strategy.MagicShield);
       counter(Strategy.Thunder, Strategy.IronCavalry);
+      counter(Strategy.IronCavalry, Strategy.Stakes);
+      counter(Strategy.DragonRage, Strategy.DragonHarpoon);
+      counter(Strategy.FireArrow, Strategy.FireWall);
 
       const combination = (first, second) => {
         if (this.isStrategyActive(side, first) && score[second] > 0) score[second] += 8;
@@ -5156,6 +5206,9 @@ export class ArcherSim {
         a.role === Role.Cavalry && a.chargeDistance >= 32.0 && a.chargeCooldown <= 0.0;
       const chargeBraced = chargeReady && target.role === Role.Shield &&
         (!ironCavalry || a.reloadTimer <= 0.0) && this._bracesCharge(target, a);
+      // 拒马：敌方骑兵冲锋被架住，伤害减半且不击退
+      const stakesHold = chargeReady && this.isStrategyActive(target.leftSide ? 0 : 1, Strategy.Stakes);
+      const chargeStopped = chargeBraced || stakesHold;
 
       if (chargeReady && target.role === Role.Shield && !ironCavalry) {
         a.chargeDistance = 0.0;
@@ -5177,7 +5230,7 @@ export class ArcherSim {
         this._emit('shield_block', { x: target.x, y: target.groundY - 12.0, laneOffset: target.laneOffset, facing: target.facing, brace: true });
         this.sfxHitCd = 0.12;
         this._damageUnit(target, this._unitAttackDamage(a, 6), isLeft, false, false, false, true, a);
-        if (!chargeBraced && target.alive && target.knockbackRecovery <= 0.0) {
+        if (!chargeStopped && target.alive && target.knockbackRecovery <= 0.0) {
           target.knockbackVelocity = a.facing * 80.0 * this._shieldRecoil(target);
           target.knockbackTimer = 0.3;
           target.knockbackRecovery = 0.85;
@@ -5218,7 +5271,7 @@ export class ArcherSim {
           continue;
         }
         const charge = chargeReady;
-        const effectiveCharge = charge && !chargeBraced;
+        const effectiveCharge = charge && !chargeStopped;
         const baseDmg = a.isTroll ? 18 : effectiveCharge ? BASE_DAMAGE[role] * 2 : BASE_DAMAGE[role];
         const damage = this._unitAttackDamage(a, baseDmg, effectiveCharge, target);
         a.effectX = target.x;

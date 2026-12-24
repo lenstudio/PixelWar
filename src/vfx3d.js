@@ -3220,6 +3220,7 @@ export class VfxSystem3D {
           const activeZones = [
             { active: st.sanctuaryTimer > 0, x: st.sanctuaryX ?? 200, radius: 56, kind: 'heal', color: 0x4ade80 },
             { active: st.fireWallTimer > 0, x: 200, radius: 42, kind: 'flame', color: 0xf97316 },
+            { active: (sim.fireWallTimer?.[side] ?? 0) > 0, x: 200, radius: 36, kind: 'flame', color: 0xfb923c },
             { active: st.poisonCloudTimer > 0, x: st.poisonCloudX ?? 200, radius: 48, kind: 'poison', color: 0x84cc16 },
             { active: st.starZoneTimer > 0, x: st.starZoneX ?? 200, radius: 52, kind: 'enchant', color: 0xc084fc },
           ];

@@ -379,10 +379,13 @@ export const Strategy = Object.freeze({
   Repair: 18,
   RainDance: 19,
   Ambush: 20,
-  Count: 21,
+  Stakes: 21,
+  DragonHarpoon: 22,
+  FireWall: 23,
+  Count: 24,
 });
 
-export const STRATEGY_COUNT = 21;
+export const STRATEGY_COUNT = 24;
 
 export const STRATEGY_META = Object.freeze([
   Object.freeze({
@@ -573,6 +576,33 @@ export const STRATEGY_META = Object.freeze([
     cost: 40,
     duration: 0,
     desc: '敌军阵后杀出3名轻骑（不占人口），突袭敌方弓手与法师，15秒后撤离',
+  }),
+  Object.freeze({
+    id: Strategy.Stakes,
+    key: 'Stakes',
+    nameZh: '拒马',
+    nameEn: 'Stakes',
+    cost: 20,
+    duration: 8,
+    desc: '阵前布下拒马：敌方骑兵冲锋伤害减半，且无法击退我方盾兵',
+  }),
+  Object.freeze({
+    id: Strategy.DragonHarpoon,
+    key: 'DragonHarpoon',
+    nameZh: '龙枪',
+    nameEn: 'Dragon Harpoon',
+    cost: 25,
+    duration: 8,
+    desc: '弓手与法师对龙骑伤害 +60%',
+  }),
+  Object.freeze({
+    id: Strategy.FireWall,
+    key: 'FireWall',
+    nameZh: '火墙',
+    nameEn: 'Fire Wall',
+    cost: 35,
+    duration: 5,
+    desc: '中场燃起一道火墙，敌军地面部队穿越时持续受伤并灼烧',
   }),
 ]);
 
