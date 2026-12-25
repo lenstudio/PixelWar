@@ -267,7 +267,7 @@ export function standGroundOffset(s) {
   return s.sceneryGroup.position.y + 2 - FOREST_STANDS.nominalGroundY;
 }
 
-export function batchSceneryBoxes(s, roots, targetGroup = this.sceneryGroup) {
+export function batchSceneryBoxes(s, roots, targetGroup = s.sceneryGroup) {
   s.sceneryGroup.updateMatrixWorld(true);
   const inverse = new THREE.Matrix4().copy(targetGroup.matrixWorld).invert();
   const animated = new Set(s.sceneryFlags.map((flag) => flag.mesh));

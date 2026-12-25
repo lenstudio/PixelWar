@@ -532,4 +532,3 @@ export function buildSceneryDetails(s, ctx) {
   s.farSceneryGroup.add(s.ambientGlowInst);
   s._buildFestival(terraceY);
 }
-}
