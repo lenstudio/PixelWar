@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   AIRDROP_RADIUS,
+  DIFFICULTY_OPTIONS,
   DOCTRINE_META,
   FEVER_TIME,
   GAME_WIDTH,
