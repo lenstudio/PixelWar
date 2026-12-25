@@ -1,5 +1,10 @@
 import { Role } from '../constants.js';
-import { alternatingLane, clampLane, spreadUniform } from './ai-snapshot.js';
+import {
+  NEUTRAL_FORMATION_MODIFIERS,
+  alternatingLane,
+  clampLane,
+  spreadUniform,
+} from './ai-snapshot.js';
 
 // ============================================================================
 // 16 Classic Historical Formations (8 Chinese + 8 Western)

@@ -1,5 +1,7 @@
 import { FEVER_TIME, Posture, Role, TEAM_SIZE } from '../constants.js';
 import { HISTORICAL_FORMATIONS, ZERO_ADAPTIVE_FORMATIONS } from './ai-formations.js';
+import { MARTIAL_AI_PROFILES } from './ai-profiles-martial.js';
+import { ARCANE_AI_PROFILES } from './ai-profiles-arcane.js';
 import {
   LATE_GAME_NO_HOLD_SEC,
   NEUTRAL_FORMATION_MODIFIERS,
