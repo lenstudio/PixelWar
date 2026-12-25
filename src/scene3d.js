@@ -285,7 +285,7 @@ export class BattleScene3D {
   }
 
   _updateTerrain(terrainY, terrainBaseline = null, newRound = false, profile = 'rolling', elementalTerrain = [], rise = 1) {
-    updateTerrain(this, terrainY, terrainBaseline, newRound, profile, elementalTerrain, rise);
+    return updateTerrain(this, terrainY, terrainBaseline, newRound, profile, elementalTerrain, rise);
   }
 
   _batchSceneryBoxes(roots, targetGroup = this.sceneryGroup) {
@@ -350,7 +350,7 @@ export class BattleScene3D {
   }
 
   _focusSmartCamera(x, y, priority, followDragon = false) {
-    focusSmartCamera(this, x, y, priority, followDragon);
+    return focusSmartCamera(this, x, y, priority, followDragon);
   }
 
   _updateSmartCamera(sim, dt) {
@@ -700,7 +700,7 @@ export class BattleScene3D {
   }
 
   _buildScoreboardSpectators(gallery) {
-    buildScoreboardSpectators(this, gallery);
+    return buildScoreboardSpectators(this, gallery);
   }
 
   _updateScoreboardSpectators(sim) {
