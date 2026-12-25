@@ -33,6 +33,7 @@ export const MAX_STUCK_ARROWS = 24;
 export const MAX_PARTICLES = 40;
 export const MAX_POPUPS = 10;
 export const MAX_BLASTS = 6;
+export const MAX_DRAGON_FIRES = 6;
 export const WIND_STREAK_COUNT = 5;
 export const RAIN_COUNT = 24;
 
@@ -343,7 +344,7 @@ export const WeatherKind = Object.freeze({
   Snow: 4,
   Tornado: 6,
   Dragon: 7, // 巨龙来袭：boss 以天气形式入场
-  Earthquake: 8, // 地动山摇：地形随机剧变
+  Earthquake: 8, // 地动山摇：持续时间内地形不断随机起伏变化
 });
 
 export const WEATHER_KINDS = Object.freeze(Object.values(WeatherKind));

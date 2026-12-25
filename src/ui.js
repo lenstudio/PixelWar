@@ -60,6 +60,7 @@ const WEATHER_LABELS = {
   [WeatherKind.Snow]: { text: '大雪 · 降攻速', cls: 'snow', title: '点击切换天气 (Shift+T) · 降低双方攻击速度' },
   [WeatherKind.Tornado]: { text: '龙卷风 · 旋涡', cls: 'tornado', title: '点击切换天气 (Shift+T) · 随机龙卷范围伤害' },
   [WeatherKind.Dragon]: { text: '巨龙来袭', cls: 'dragon', title: '点击切换天气 (Shift+T) · 巨龙加入战场' },
+  [WeatherKind.Earthquake]: { text: '地动山摇 · 地形起伏', cls: 'earthquake', title: '点击切换天气 (Shift+T) · 持续时间内地形不断随机升降变化' },
 };
 
 const CAMERA_PRESETS = [
@@ -77,6 +78,12 @@ const QUALITY_PRESETS = [
   { id: 'high', label: '高', title: '高分辨率与完整阴影、粒子、场景细节' },
   { id: 'medium', label: '中', title: '平衡画质与流畅度，适中阴影与特效' },
   { id: 'low', label: '低', title: '平板/轻负载流畅优先，关闭阴影与装饰特效' },
+];
+
+const VIEW_DISTANCE_PRESETS = [
+  { id: 'high', label: '高', title: '显示全部场景、小镇、前景森林与远景彩蛋' },
+  { id: 'medium', label: '中', title: '仅保留纯竞技场围合（主堡、城墙、护城河与观众）' },
+  { id: 'low', label: '低', title: '极简视野：仅显示主战场、大屏幕支架与淡雾托底' },
 ];
 
 export const RECRUIT_HOTKEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J'];
@@ -181,6 +188,7 @@ export class GameUI {
     this.speedButtons = new Map();
     this.cameraButtons = new Map();
     this.qualityButtons = new Map();
+    this.viewDistanceButtons = new Map();
     this.arrowElemButtons = new Map();
     this.magicElemButtons = new Map();
 
@@ -284,6 +292,18 @@ export class GameUI {
       qualityGroup.appendChild(btn);
     }
 
+    // View distance preset buttons
+    const viewDistanceGroup = el('div', 'control-group');
+    viewDistanceGroup.appendChild(el('span', 'group-label', '视野'));
+    for (const v of VIEW_DISTANCE_PRESETS) {
+      const btn = this._makeBtn(v.label, null, v.id === 'high' ? 'active' : '', () => {
+        this.handlers.onSetViewDistance?.(v.id);
+      });
+      if (v.title) btn.title = v.title;
+      this.viewDistanceButtons.set(v.id, btn);
+      viewDistanceGroup.appendChild(btn);
+    }
+
     // Audio & AI toggles
     const toggleGroup = el('div', 'control-group dock-shortcuts');
     const autoAiBtn = this._makeBtn('AI 自动', 'M', 'toggle-on dock-ai', () => this.handlers.onToggleAutoAi?.());
@@ -375,6 +395,16 @@ export class GameUI {
     const dragonBuffBadge = el('div', 'hud-btn dock-weather dragon-buff-badge', '');
     dragonBuffBadge.style.display = 'none';
     dragonBuffBadge.style.pointerEvents = 'none';
+    const dragonBuffIcon = createIcon(STRATEGY_ICONS[Strategy.DragonRage], 'mc-icon dragon-buff-icon');
+    const dragonBuffContent = el('span', 'dragon-buff-content');
+    const dragonBuffTitle = el('span', 'dragon-buff-title', '龙血觉醒');
+    const dragonBuffStats = el('span', 'dragon-buff-stats', '攻+15% 速+10%');
+    const dragonBuffTimer = el('span', 'dragon-buff-timer', '90s');
+    dragonBuffContent.append(dragonBuffTitle, dragonBuffStats, dragonBuffTimer);
+    const dragonBuffTrack = el('span', 'dragon-buff-track');
+    const dragonBuffFill = el('span', 'dragon-buff-fill');
+    dragonBuffTrack.appendChild(dragonBuffFill);
+    dragonBuffBadge.append(dragonBuffIcon, dragonBuffContent, dragonBuffTrack);
     toggleGroup.append(autoAiBtn, resetBtn, settingsBtn);
     const transportGroup = el('div', 'control-group dock-transport');
     transportGroup.append(pauseBtn, speedGroup);
@@ -795,7 +825,7 @@ export class GameUI {
     titleStage.append(titleCard);
     titleOverlay.append(titleParticles, titleStage, titleCopyright);
 
-    const menu = this._makeMenu({ camGroup, qualityGroup, sfxControl, bgmControl, installBtn, showFpsBtn });
+    const menu = this._makeMenu({ camGroup, qualityGroup, viewDistanceGroup, sfxControl, bgmControl, installBtn, showFpsBtn });
     const notice = el('div', 'hud-notice hidden');
     notice.setAttribute('role', 'status');
     const matchup = this._makeMatchup();
@@ -840,6 +870,9 @@ export class GameUI {
 
       weatherBtn,
       dragonBuffBadge,
+      dragonBuffTitle,
+      dragonBuffTimer,
+      dragonBuffFill,
 
       banner,
 
@@ -961,7 +994,7 @@ export class GameUI {
 
     const vision = section('画面与声音');
     const actualQuality = el('span', 'settings-quality-status', '');
-    vision.append(controls.camGroup, controls.qualityGroup, actualQuality, controls.sfxControl, controls.bgmControl);
+    vision.append(controls.camGroup, controls.qualityGroup, actualQuality, controls.viewDistanceGroup, controls.sfxControl, controls.bgmControl);
     const deviceActions = el('div', 'settings-actions');
     deviceActions.append(controls.installBtn, controls.showFpsBtn);
     vision.appendChild(deviceActions);
@@ -2430,6 +2463,14 @@ export class GameUI {
     }
   }
 
+  setViewDistance(level) {
+    if (this._settingStates.get('setViewDistance') === level) return;
+    this._settingStates.set('setViewDistance', level);
+    for (const [id, btn] of this.viewDistanceButtons.entries()) {
+      btn.classList.toggle('active', id === level);
+    }
+  }
+
   setArrowElement(val) {
     if (this._settingStates.get('setArrowElement') === val) return;
     this._settingStates.set('setArrowElement', val);
@@ -2776,15 +2817,29 @@ export class GameUI {
     setClassName(r.weatherBtn, `hud-btn dock-weather weather-badge ${wInfo.cls}`);
     setTitle(r.weatherBtn, `${wInfo.text} · ${wInfo.title}`);
 
-    // 屠龙 buff 倒计时徽章
+    // 屠龙 buff 倒计时徽章 + 顶部阵营面板流光
     const slayer = sim.dragonSlayerBuff;
-    if (slayer && slayer.timer > 0) {
+    const slayerActive = Boolean(slayer && slayer.timer > 0 && (slayer.side === 0 || slayer.side === 1));
+    if (slayerActive) {
+      const secs = Math.max(0, Math.ceil(slayer.timer));
+      const pct = Math.max(0, Math.min(100, (slayer.timer / 90) * 100));
+      const sideCls = slayer.side === 0 ? 'side-left' : 'side-right';
+      const expiring = slayer.timer <= 10;
       r.dragonBuffBadge.style.display = '';
-      setClassName(r.dragonBuffBadge, `hud-btn dock-weather dragon-buff-badge ${slayer.side === 0 ? 'side-left' : 'side-right'}`);
-      setText(r.dragonBuffBadge, `龙血觉醒 攻+15% 速+10% ${Math.ceil(slayer.timer)}s`);
+      setClassName(r.dragonBuffBadge, `hud-btn dock-weather dragon-buff-badge ${sideCls}${expiring ? ' expiring' : ''}`);
+      setText(r.dragonBuffTitle, `${slayer.side === 0 ? '蓝方' : '红方'}·龙血觉醒`);
+      setText(r.dragonBuffTimer, `${secs}s`);
+      setWidth(r.dragonBuffFill, pct);
+      if (!this._slayerWasActive) {
+        this._pulse(r.dragonBuffBadge, '#fbbf24b8', 1.06);
+        this._pulse(r.teams[slayer.side].root, '#fbbf24b8', 1.03);
+      }
     } else {
       r.dragonBuffBadge.style.display = 'none';
     }
+    this._slayerWasActive = slayerActive;
+    r.teams[0].root.classList.toggle('dragon-slayer-active', slayerActive && slayer.side === 0);
+    r.teams[1].root.classList.toggle('dragon-slayer-active', slayerActive && slayer.side === 1);
 
     // Pause button text & Minecraft pause modal
     const paused = Boolean(sim.paused);
@@ -2798,6 +2853,7 @@ export class GameUI {
     // Optional synced toggle states
     if (uiState.speed !== undefined) this.setSpeed(uiState.speed);
     if (uiState.quality !== undefined) this.setQuality(uiState.quality);
+    if (uiState.viewDistance !== undefined) this.setViewDistance(uiState.viewDistance);
     if (uiState.cameraPreset !== undefined) this.setCameraPreset(uiState.cameraPreset);
     if (uiState.cameraSpeed !== undefined) this.setCameraSpeed(uiState.cameraSpeed);
     if (uiState.sfxMuted !== undefined) this.setSfxMuted(uiState.sfxMuted);
@@ -2824,7 +2880,9 @@ export class GameUI {
     if (bannerVisible) {
       setText(r.banner, sim.bannerText);
     }
+    const isSlayerBanner = bannerVisible && (sim.bannerText.includes('龙血觉醒') || sim.bannerText.includes('巨龙已斩'));
     r.banner.classList.toggle('visible', bannerVisible);
+    r.banner.classList.toggle('dragon-slayer', isSlayerBanner);
 
     // Manual recruit panel
     const dualManual = this._tacticsExpanded && this._isDualManualTab();

@@ -901,6 +901,7 @@ export class BattleScene3D {
     this._fogDensityCurrent = 0.0046;
     this._fogDensityTarget = 0.0046;
     this.quality = 'high';
+    this.viewDistance = 'high';
 
     // Resize observer
     this._onResize = () => this.resize();
@@ -1241,6 +1242,16 @@ export class BattleScene3D {
           : this._nextColumnTopY[ix];
       }
       rebuildAll = true;
+    } else if (terrainBaseline?.length) {
+      const changedSet = changedColumns.length ? new Set(changedColumns) : null;
+      for (let ix = 0; ix < VOXEL_COLS; ix++) {
+        const gameX = Math.min(GAME_WIDTH - 1, Math.floor((ix + 0.5) * (GAME_WIDTH / VOXEL_COLS)));
+        const nextBase = this._quantizeColumnY(gameToWorldY(terrainBaseline[gameX]));
+        if (nextBase !== this._baselineTopY[ix]) {
+          this._baselineTopY[ix] = nextBase;
+          if (!changedSet?.has(ix)) changedColumns.push(ix);
+        }
+      }
     }
 
     const baseY = Math.floor(Math.max(0.5, Math.min(4.0, minWy - 2.5)));
@@ -1401,9 +1412,9 @@ export class BattleScene3D {
 
   // Static scenery boxes share identical UVs. Batch by material and shadow flags,
   // using each original width, height and depth in the instance's local matrix.
-  _batchSceneryBoxes(roots) {
+  _batchSceneryBoxes(roots, targetGroup = this.sceneryGroup) {
     this.sceneryGroup.updateMatrixWorld(true);
-    const inverse = new THREE.Matrix4().copy(this.sceneryGroup.matrixWorld).invert();
+    const inverse = new THREE.Matrix4().copy(targetGroup.matrixWorld).invert();
     const animated = new Set(this.sceneryFlags.map((flag) => flag.mesh));
     const batches = new Map();
     for (const root of roots) {
@@ -1433,8 +1444,75 @@ export class BattleScene3D {
       }
       inst.instanceMatrix.needsUpdate = true;
       inst.computeBoundingSphere();
-      this.sceneryGroup.add(inst);
+      targetGroup.add(inst);
     }
+  }
+
+  _buildLowBackdrop(terraceY = 2.0) {
+    const group = new THREE.Group();
+    group.name = 'lowBackdropGroup';
+
+    // Crisp tiled voxel stone floor under the main battlefield and scoreboard piers
+    const stoneFloorTex = this.mcTex.stoneBricks.clone();
+    stoneFloorTex.needsUpdate = true;
+    stoneFloorTex.repeat.set(36, 18);
+    const stoneFloorMat = new THREE.MeshLambertMaterial({ map: stoneFloorTex, color: 0xcbd5e1 });
+
+    const stoneFloor = new THREE.Mesh(new THREE.BoxGeometry(112, 1.0, 56), stoneFloorMat);
+    stoneFloor.position.set(0, -0.5, -7);
+    stoneFloor.receiveShadow = true;
+    group.add(stoneFloor);
+
+    // Lower cobblestone step rim framing the stone platform
+    const rimTex = this.mcTex.cobblestone.clone();
+    rimTex.needsUpdate = true;
+    rimTex.repeat.set(38, 19);
+    const rimMat = new THREE.MeshLambertMaterial({ map: rimTex, color: 0x94a3b8 });
+    const stoneRim = new THREE.Mesh(new THREE.BoxGeometry(116, 0.8, 60), rimMat);
+    stoneRim.position.set(0, -0.82, -7);
+    stoneRim.receiveShadow = true;
+    group.add(stoneRim);
+
+    // Raised stone plinth so the scoreboard piers sit flush on the stone floor (Low view Z = -21.5 -> pier Z = -19.3)
+    const plinthTex = this.mcTex.stoneBricks.clone();
+    plinthTex.needsUpdate = true;
+    plinthTex.repeat.set(11, 4);
+    const plinthMat = new THREE.MeshLambertMaterial({ map: plinthTex, color: 0xdbe4ee });
+    const screenPlinth = new THREE.Mesh(new THREE.BoxGeometry(36, terraceY, 12), plinthMat);
+    screenPlinth.position.set(0, terraceY * 0.5, -19.3);
+    screenPlinth.receiveShadow = true;
+    group.add(screenPlinth);
+
+    // Soft radial mist halo beneath the stone platform to blend edges into the sky fog
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createRadialGradient(128, 128, 36, 128, 128, 126);
+    grad.addColorStop(0.0, 'rgba(244, 248, 252, 0.92)');
+    grad.addColorStop(0.58, 'rgba(232, 240, 248, 0.68)');
+    grad.addColorStop(0.84, 'rgba(220, 232, 244, 0.22)');
+    grad.addColorStop(1.0, 'rgba(216, 228, 240, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._lowBackdropMat = new THREE.MeshLambertMaterial({
+      color: 0xdbe6f0,
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.9,
+    });
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(210, 146), this._lowBackdropMat);
+    plate.rotation.x = -Math.PI * 0.5;
+    plate.position.set(0, -1.25, -7);
+    plate.receiveShadow = true;
+    group.add(plate);
+
+    group.visible = false;
+    this.lowBackdropGroup = group;
+    this.sceneryGroup.add(group);
   }
 
   _buildScenery() {
@@ -1442,9 +1520,19 @@ export class BattleScene3D {
     this.sceneryGroup.position.y = this.terrainBaseY;
     this.scene.add(this.sceneryGroup);
 
+    this.scoreboardGroup = new THREE.Group();
+    this.scoreboardGroup.name = 'scoreboardGroup';
+    this.arenaSceneryGroup = new THREE.Group();
+    this.arenaSceneryGroup.name = 'arenaSceneryGroup';
+    this.farSceneryGroup = new THREE.Group();
+    this.farSceneryGroup.name = 'farSceneryGroup';
+    this.sceneryGroup.add(this.scoreboardGroup, this.arenaSceneryGroup, this.farSceneryGroup);
+    this._buildLowBackdrop();
+
     this.sceneryFlags = [];
     this.sceneryDetail = [];
     this.highOnlyDetail = [];
+    this.arenaEdgeProps = [];
     this.ridgeProps = [];
     this.torchFlames = [];
 
@@ -1494,34 +1582,44 @@ export class BattleScene3D {
     );
     seaWater.rotation.x = -Math.PI * 0.5;
     seaWater.position.set(0, 0.25, -104);
-    this.sceneryGroup.add(seaWater);
+    this.farSceneryGroup.add(seaWater);
     this.riverWater = seaWater;
+
+    // Compact meadow pad under the arena enclosure for Medium view distance
+    const arenaMeadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(142, 68),
+      this.mcMats.valleyGrass
+    );
+    arenaMeadow.rotation.x = -Math.PI * 0.5;
+    arenaMeadow.position.set(0, 0.0, -10);
+    arenaMeadow.receiveShadow = true;
+    this.arenaSceneryGroup.add(arenaMeadow);
 
     const meadow = new THREE.Mesh(
       new THREE.PlaneGeometry(300, 132),
       this.mcMats.valleyGrass
     );
     meadow.rotation.x = -Math.PI * 0.5;
-    meadow.position.set(0, 0.0, 24);
+    meadow.position.set(0, -0.02, 24);
     meadow.receiveShadow = true;
-    this.sceneryGroup.add(meadow);
+    this.farSceneryGroup.add(meadow);
 
     // Coastal sandy/stone seawall rim behind the rear curtain wall
     const seawallRim = makeBox(142, 1.4, 4.5, this.mcMats.cobblestone, { receive: true });
     seawallRim.position.set(0, 0.7, -40.5);
-    this.sceneryGroup.add(seawallRim);
+    this.farSceneryGroup.add(seawallRim);
 
     // Raised Town Courtyard Plateau (X: -62..+62, Z: -37..-10)
     const courtyard = makeBox(126, terraceY, 28, this.mcMats.grassBlock, { receive: true });
     courtyard.position.set(0, terraceY * 0.5, -24);
-    this.sceneryGroup.add(courtyard);
+    this.arenaSceneryGroup.add(courtyard);
 
     // 2. Neat Medieval Stone-Brick Road Network & Town Plaza
     const roadY = terraceY + 0.08;
     const addRoad = (x, z, w, d) => {
       const strip = makeBox(w, 0.16, d, this.mcMats.stoneBricks, { receive: true });
       strip.position.set(x, roadY, z);
-      this.sceneryGroup.add(strip);
+      this.farSceneryGroup.add(strip);
     };
     // Main East-West avenue
     addRoad(0, -16.5, 114, 3.2);
@@ -1536,7 +1634,7 @@ export class BattleScene3D {
     // Central cobblestone plaza
     const plaza = makeBox(12, 0.18, 10, this.mcMats.cobblestone, { receive: true });
     plaza.position.set(0, roadY + 0.01, -24);
-    this.sceneryGroup.add(plaza);
+    this.farSceneryGroup.add(plaza);
 
     // Central Town Well / Fountain with timber canopy
     const well = new THREE.Group();
@@ -1556,7 +1654,7 @@ export class BattleScene3D {
     const wellRoof2 = makeBox(2.2, 0.55, 2.2, this.mcMats.sprucePlanks, { cast: true });
     wellRoof2.position.y = 4.0;
     well.add(wellRoof1, wellRoof2);
-    this.sceneryGroup.add(well);
+    this.farSceneryGroup.add(well);
 
     // 3. Helper: Half-Timbered Medieval Voxel Cottage
     const buildHalfTimberCottage = ({ w = 5.4, d = 4.6, wallH = 3.2, roofMat = this.mcMats.sprucePlanks, rotateY = 0 }) => {
@@ -1621,7 +1719,7 @@ export class BattleScene3D {
     for (const c of cottages) {
       const mesh = buildHalfTimberCottage(c);
       mesh.position.set(c.x, terraceY, c.z);
-      this.sceneryGroup.add(mesh);
+      this.farSceneryGroup.add(mesh);
     }
 
     // 4. Cultivated Fenced Crop Gardens, Horse Paddocks & Village Props
@@ -1657,7 +1755,7 @@ export class BattleScene3D {
           g.add(post);
         }
       }
-      this.sceneryGroup.add(g);
+      this.farSceneryGroup.add(g);
     };
 
     buildCropPlot(-9.5, -12.8, 7.2, 3.6);
@@ -1684,7 +1782,7 @@ export class BattleScene3D {
         leg.position.set(lx, 0.34, lz);
         h.add(leg);
       }
-      this.sceneryGroup.add(h);
+      this.farSceneryGroup.add(h);
     };
     const buildVoxelSheep = (x, z, rotY = 0) => {
       const s = new THREE.Group();
@@ -1695,7 +1793,7 @@ export class BattleScene3D {
       const head = makeBox(0.4, 0.38, 0.44, horseBrownMat);
       head.position.set(0, 0.74, 0.58);
       s.add(body, head);
-      this.sceneryGroup.add(s);
+      this.farSceneryGroup.add(s);
     };
 
     buildVoxelHorse(horseWhiteMat, -39.5, -24.5, 0.5);
@@ -1710,7 +1808,7 @@ export class BattleScene3D {
     for (const [hx, hz] of [[-32, -27], [-31, -27], [32, -27], [31, -27], [-50, -14], [50, -14]]) {
       const hay = makeBox(1.0, 1.0, 1.0, this.mcMats.hayBale);
       hay.position.set(hx, terraceY + 0.5, hz);
-      this.sceneryGroup.add(hay);
+      this.farSceneryGroup.add(hay);
     }
 
     // Warm Glowing Street Lanterns at town road intersections
@@ -1724,7 +1822,7 @@ export class BattleScene3D {
       const bulb = makeBox(0.38, 0.42, 0.38, this.mcMats.lantern, { receive: false });
       bulb.position.set(0.42, 1.98, 0);
       l.add(post, arm, bulb);
-      this.sceneryGroup.add(l);
+      this.farSceneryGroup.add(l);
     };
     for (const lx of [-37.5, -20, -2.5, 16, 33.5]) {
       addStreetLantern(lx, -18.5);
@@ -1737,14 +1835,14 @@ export class BattleScene3D {
     // Rear curtain wall (Z = -36, X = -62..+62)
     const rearWall = makeBox(124, wallH, 2.8, this.mcMats.stoneBricks, { cast: true });
     rearWall.position.set(0, terraceY + wallH * 0.5, -36);
-    this.sceneryGroup.add(rearWall);
+    this.arenaSceneryGroup.add(rearWall);
 
     // Side flanking walls (X = ±62, Z = -36..-11)
     const sideWallLen = 25;
     for (const sx of [-62, 62]) {
       const sw = makeBox(2.8, wallH, sideWallLen, this.mcMats.stoneBricks, { cast: true });
       sw.position.set(sx, terraceY + wallH * 0.5, -23.5);
-      this.sceneryGroup.add(sw);
+      this.arenaSceneryGroup.add(sw);
     }
 
     // Arrow slits along rear wall
@@ -1752,7 +1850,7 @@ export class BattleScene3D {
       if (Math.abs(sx) < 10) continue;
       const slit = new THREE.Mesh(getGeo(0.55, 2.1, 0.25), arrowSlitMat);
       slit.position.set(sx, terraceY + wallH * 0.55, -34.55);
-      this.sceneryGroup.add(slit);
+      this.arenaSceneryGroup.add(slit);
     }
 
     // Collect merlons & corbels along rear wall and side walls for InstancedMesh
@@ -1795,7 +1893,7 @@ export class BattleScene3D {
     });
     merlonInst.instanceMatrix.needsUpdate = true;
     corbelInst.instanceMatrix.needsUpdate = true;
-    this.sceneryGroup.add(merlonInst, corbelInst);
+    this.arenaSceneryGroup.add(merlonInst, corbelInst);
 
     // Helper: Waving Two-Tone Pennant Flagpole
     const addPennantPole = (parent, x, y, z, side = 0, scale = 1.0) => {
@@ -1835,7 +1933,7 @@ export class BattleScene3D {
         }
       }
       addPennantPole(t, 0, th + 0.85, 0, pennantSide, 1.0);
-      this.sceneryGroup.add(t);
+      this.arenaSceneryGroup.add(t);
     };
 
     // 6 Rear curtain wall watchtowers + 2 front corner bastions
@@ -1854,7 +1952,7 @@ export class BattleScene3D {
     this.backdropCommandersGroup.name = 'backdropCommandersCastles';
     this.backdropCastles = [];
     this._backdropCastleKey = '';
-    this.sceneryGroup.add(this.backdropCommandersGroup);
+    this.farSceneryGroup.add(this.backdropCommandersGroup);
     const keep = new THREE.Group();
     keep.position.set(0, terraceY, -37.5);
     const keepBase = makeBox(15, 13.5, 10.5, this.mcMats.stoneBricks, { cast: true });
@@ -1894,9 +1992,14 @@ export class BattleScene3D {
     const keepParapet = makeBox(14.8, 0.75, 0.55, this.mcMats.cobblestone, { cast: true });
     keepParapet.position.set(0, wallH + 0.35, 6.95);
     keep.add(keepBalcony, keepParapet);
-    this._buildScoreboard(keep, makeBox);
-    this.sceneryGroup.add(keep);
-    this._batchSceneryBoxes(this.sceneryGroup.children.slice());
+    this.arenaSceneryGroup.add(keep);
+
+    // Mount the scoreboard on its own group so Low view distance shows only the board + piers.
+    this.scoreboardGroup.position.set(0, terraceY, -37.5);
+    this._buildScoreboard(this.scoreboardGroup, makeBox);
+    this._batchSceneryBoxes(this.scoreboardGroup.children.slice(), this.scoreboardGroup);
+    this._batchSceneryBoxes(this.arenaSceneryGroup.children.slice(), this.arenaSceneryGroup);
+    this._batchSceneryBoxes(this.farSceneryGroup.children.slice(), this.farSceneryGroup);
 
     // 6b. Cheering Voxel Spectator Crowd Packed Along Walls, Towers & Keep
     this.crowdMembers = [];
@@ -1986,7 +2089,8 @@ export class BattleScene3D {
     }
 
     // Keep the stands below the rear curtain wall, with a clear approach to the arena.
-    const stands = [];
+    const arenaStands = [];
+    const forestStands = [];
     const frontRow = -28.4;
     const railZ = frontRow + 1.08;
     for (const side of [0,1]) {
@@ -1998,20 +2102,20 @@ export class BattleScene3D {
         for (let row=0; row<3; row++) {
           const y = 8.4 + row*1.35;
           const z = frontRow - row*1.95;
-          stands.push([0x69412e,cx,y/2,z, 13.9,y,1.95], [0xb47748,cx,y-0.13,z, 14,0.26,2]);
+          arenaStands.push([0x69412e,cx,y/2,z, 13.9,y,1.95], [0xb47748,cx,y-0.13,z, 14,0.26,2]);
           for (let seat=0; seat<9; seat++) {
             const x = cx + (seat-4)*1.49 + (row%2 ? 0.24 : -0.12);
             addSpectator(x,y,z,-x*0.015,side,true);
           }
         }
-        stands.push([team,cx,7.52,railZ, 13.9,1.78,0.2], [edge,cx,6.7,railZ+0.15, 13.9,0.18,0.16],
+        arenaStands.push([team,cx,7.52,railZ, 13.9,1.78,0.2], [edge,cx,6.7,railZ+0.15, 13.9,0.18,0.16],
           [0x633728,cx,8.74,railZ, 14,0.22,0.28]);
         for (let k=-3;k<=3;k++) {
           const x = cx + 2*k;
-          stands.push([edge,x,7.58,railZ+0.13, 0.8,0.64,0.15],[edge,x,7.15,railZ+0.13, 0.4,0.24,0.15]);
+          arenaStands.push([edge,x,7.58,railZ+0.13, 0.8,0.64,0.15],[edge,x,7.15,railZ+0.13, 0.4,0.24,0.15]);
         }
         for (const dx of [-6.8,0,6.8]) {
-          stands.push([0x543225,cx+dx,5.6,railZ+0.07, 0.34,6.9,0.34],[0xffce71,cx+dx,9.22,railZ+0.07, 0.48,0.48,0.48]);
+          arenaStands.push([0x543225,cx+dx,5.6,railZ+0.07, 0.34,6.9,0.34],[0xffce71,cx+dx,9.22,railZ+0.07, 0.48,0.48,0.48]);
         }
       }
     }
@@ -2021,14 +2125,15 @@ export class BattleScene3D {
       for (let row = 0; row < 2; row++) {
         const z = FOREST_STANDS.z + row * 1.8;
         const height = FOREST_STANDS.firstStep + row * 0.85;
-        stands.push([0x785036, centerX, terraceY + height / 2, z, 10.5, height, 1.8]);
+        forestStands.push([0x785036, centerX, terraceY + height / 2, z, 10.5, height, 1.8]);
         for (let seat = 0; seat < 6; seat++) {
           const x = centerX + (seat - 2.5) * 1.55;
           addSpectator(x, terraceY + height, z, Math.PI + side * 0.31, team, true);
         }
       }
     }
-    this.sceneryGroup.add(voxelProp(stands,new THREE.MeshLambertMaterial()));
+    this.arenaSceneryGroup.add(voxelProp(arenaStands, new THREE.MeshLambertMaterial()));
+    this.farSceneryGroup.add(voxelProp(forestStands, new THREE.MeshLambertMaterial()));
 
     this.crowdThrowers = [0, 1].map((side) => this.crowdMembers.filter((m) =>
       m.ringside && m.side === side && !m.hasFlag && !m.prop));
@@ -2129,9 +2234,9 @@ export class BattleScene3D {
       this.crowdFlagInst,
       this.crowdCostumes,
     ];
-    this.sceneryGroup.add(...this.crowdMeshes);
+    this.arenaSceneryGroup.add(...this.crowdMeshes);
 
-    const landscapeStart = this.sceneryGroup.children.length;
+    const landscapeStart = this.farSceneryGroup.children.length;
     // Subtle distant coastal cliff islands far left & right (keep horizon open!)
     const addCoastalIsland = (cx, cz, w, d, h) => {
       const isl = new THREE.Group();
@@ -2141,7 +2246,7 @@ export class BattleScene3D {
       b2.position.y = h * 0.775;
       isl.add(b1, b2);
       isl.position.set(cx, 0, cz);
-      this.sceneryGroup.add(isl);
+      this.farSceneryGroup.add(isl);
     };
     addCoastalIsland(-118, -112, 34, 22, 8);
     addCoastalIsland(118, -114, 36, 24, 9);
@@ -2160,16 +2265,16 @@ export class BattleScene3D {
         const z = -139 + Math.round(ridgeRandom() * 3);
         const rock = makeBox(4, h, 13, cliff, { receive: false });
         rock.position.set(sign * x, h / 2, z);
-        this.sceneryGroup.add(rock);
+        this.farSceneryGroup.add(rock);
         if (h >= 32) {
           const cap = makeBox(4, 2, 13, snowcap, { receive: false });
           cap.position.set(sign * x, h + 1, z);
-          this.sceneryGroup.add(cap);
+          this.farSceneryGroup.add(cap);
         }
         const bankH = Math.round(h * 0.38 + 3 * Math.sin(column * 0.65 + sign));
         const bank = makeBox(4, bankH, 13, foothill, { receive: false });
         bank.position.set(sign * x, bankH / 2, z + 13);
-        this.sceneryGroup.add(bank);
+        this.farSceneryGroup.add(bank);
       }
     }
 
@@ -2221,7 +2326,7 @@ export class BattleScene3D {
       const isCourtyard = Math.abs(tx) < 60 && tz < -10 && tz > -36;
       tree.position.set(tx, isCourtyard ? terraceY : 0.0, tz);
       tree.scale.setScalar(scale);
-      this.sceneryGroup.add(tree);
+      this.farSceneryGroup.add(tree);
     }
 
     // Dense wall-to-wall instanced foreground forest on raised terrace (X: -82..+82, Z: 11.5..54)
@@ -2235,7 +2340,7 @@ export class BattleScene3D {
     ]) {
       const ground = makeBox(x2 - x1, terraceY, z2 - z1, this.mcMats.grassBlock);
       ground.position.set((x1 + x2) / 2, terraceY / 2, (z1 + z2) / 2);
-      this.sceneryGroup.add(ground);
+      this.farSceneryGroup.add(ground);
     }
     this._buildArenaMoat(terraceY, makeBox);
 
@@ -2324,7 +2429,7 @@ export class BattleScene3D {
         im.setMatrixAt(i, dummy.matrix);
       }
       im.instanceMatrix.needsUpdate = true;
-      this.sceneryGroup.add(im);
+      this.farSceneryGroup.add(im);
     };
 
     buildFgInst(oakTrunks, this.mcMats.oakLog);
@@ -2344,7 +2449,7 @@ export class BattleScene3D {
     for (const [mx, mz, mw, md] of fgMounds) {
       const mound = makeBox(mw, 1.0, md, this.mcMats.grassBlock, { receive: true });
       mound.position.set(mx, 0.5, mz);
-      this.sceneryGroup.add(mound);
+      this.farSceneryGroup.add(mound);
     }
 
     const bushRand = makePrng(4049);
@@ -2360,20 +2465,20 @@ export class BattleScene3D {
       if (bz < MOAT_BANK_Z + 0.85 && Math.abs(bx) < MOAT_HALF_WIDTH + 1) continue;
       bush.add(b1, b2);
       bush.position.set(bx, 0.0, bz);
-      this.sceneryGroup.add(bush);
+      this.farSceneryGroup.add(bush);
     }
 
     for (const [lx, lz, rot] of [[-41, 22, 0.4], [-14, 26, -0.6], [16, 25, 0.8], [42, 24, -0.35], [-29, 34, 0.2], [31, 35, -0.5]]) {
       const log = makeBox(3.4, 0.85, 0.85, this.mcMats.oakLog, { cast: true });
       log.position.set(lx, 0.425, lz);
       log.rotation.y = rot;
-      this.sceneryGroup.add(log);
+      this.farSceneryGroup.add(log);
       const rock = makeBox(1.0, 0.8, 1.0, this.mcMats.cobblestone, { cast: true });
       rock.position.set(lx + 1.8, 0.4, lz + 0.9);
-      this.sceneryGroup.add(rock);
+      this.farSceneryGroup.add(rock);
     }
 
-    this._batchSceneryBoxes(this.sceneryGroup.children.slice(landscapeStart));
+    this._batchSceneryBoxes(this.farSceneryGroup.children.slice(landscapeStart), this.farSceneryGroup);
 
     // 8. Battlefield Edge Voxel Props (Torches, Fence Posts, Boulders, Flowers & Grass Tufts)
     for (let i = 0; i < 10; i++) {
@@ -2406,6 +2511,7 @@ export class BattleScene3D {
       prop.position.set(px, 5.5, pz);
       this.scene.add(prop);
       this.ridgeProps.push({ mesh: prop, px, pz, yOff: 0.0 });
+      this.arenaEdgeProps.push(prop);
     }
 
     for (let i = 0; i < 24; i++) {
@@ -2452,7 +2558,7 @@ export class BattleScene3D {
     this._fwColor = new THREE.Color(0xffffff);
     this.fireworkInst.setColorAt(0, this._fwColor);
     this.fireworkInst.instanceColor.needsUpdate = true;
-    this.sceneryGroup.add(this.fireworkInst);
+    this.farSceneryGroup.add(this.fireworkInst);
 
     this._fwParticles = [];
     for (let i = 0; i < MAX_FW_PARTICLES; i++) {
@@ -2503,7 +2609,7 @@ export class BattleScene3D {
     }
     windmill.add(bladeHub);
     this.windmillBlades = bladeHub;
-    this.sceneryGroup.add(windmill);
+    this.farSceneryGroup.add(windmill);
 
     // 10b. Coastal Lighthouse (right distant coastal island)
     const lh = new THREE.Group();
@@ -2528,7 +2634,7 @@ export class BattleScene3D {
     lhRoof.position.y = 16.85;
     lh.add(lhBeacon, lhRoof);
     this.lighthouseBeacon = lhBeaconMat;
-    this.sceneryGroup.add(lh);
+    this.farSceneryGroup.add(lh);
 
     // 10c. 2 Voxel Medieval Sailing Ships cruising across the coastal sea
     this.seaShips = [];
@@ -2555,7 +2661,7 @@ export class BattleScene3D {
     const ship2 = buildShip(0xfef3c7);
     ship2.position.set(54, 0.25, -84);
     ship2.rotation.y = Math.PI;
-    this.sceneryGroup.add(ship1, ship2);
+    this.farSceneryGroup.add(ship1, ship2);
     this.sceneryDetail.push(ship1, ship2);
     this.seaShips.push(
       { group: ship1, speed: 3.4, dir: 1, baseY: 0.25, phase: 0.2 },
@@ -2595,7 +2701,7 @@ export class BattleScene3D {
     for (const bs of bSpecs) {
       const b = buildBalloon(bs.c1, bs.c2);
       b.position.set(bs.x, bs.y, bs.z);
-      this.sceneryGroup.add(b);
+      this.farSceneryGroup.add(b);
       this.sceneryDetail.push(b);
       this.skyBalloons.push({ group: b, baseY: bs.y, baseX: bs.x, phase: bs.phase });
     }
@@ -2603,21 +2709,21 @@ export class BattleScene3D {
     // 10e. Festival Pennant Bunting Strings across the town avenue
     const buntingColors = [0x3b82f6, 0xef4444, 0xfacc15, 0xf8fafc];
     const buntingMats = buntingColors.map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
-    const buntingStart = this.sceneryGroup.children.length;
+    const buntingStart = this.farSceneryGroup.children.length;
     for (const bx of [-35.5, -18, 0, 18, 35.5]) {
       const rope = makeBox(11.0, 0.08, 0.08, this.mcMats.darkOakLog);
       rope.position.set(bx, terraceY + 4.3, -18.5);
-      this.sceneryGroup.add(rope);
+      this.farSceneryGroup.add(rope);
       for (let p = -4; p <= 4; p++) {
         const sag = (1 - Math.abs(p) / 5) * 0.45;
         const pMat = buntingMats[(p + 4 + Math.abs(Math.round(bx))) % buntingColors.length];
         const flag = makeBox(0.45, 0.55, 0.1, pMat);
         flag.position.set(bx + p * 1.15, terraceY + 3.98 - sag, -18.5);
-        this.sceneryGroup.add(flag);
+        this.farSceneryGroup.add(flag);
       }
     }
 
-    this._batchSceneryBoxes(this.sceneryGroup.children.slice(buntingStart));
+    this._batchSceneryBoxes(this.farSceneryGroup.children.slice(buntingStart), this.farSceneryGroup);
 
     // 10f. Instanced Cottage Chimney Smoke Puffs
     this._chimneySources = cottages.map((c) => ({
@@ -2639,7 +2745,7 @@ export class BattleScene3D {
         wobble: i * 1.7,
       });
     }
-    this.sceneryGroup.add(this.chimneySmokeInst);
+    this.farSceneryGroup.add(this.chimneySmokeInst);
 
     // 10g. Instanced Circling Voxel Seabirds / Doves above the castle
     const BIRD_COUNT = 16;
@@ -2660,7 +2766,7 @@ export class BattleScene3D {
         phase: Math.random() * Math.PI * 2,
       });
     }
-    this.sceneryGroup.add(this.birdLeftWingInst, this.birdRightWingInst);
+    this.farSceneryGroup.add(this.birdLeftWingInst, this.birdRightWingInst);
 
     // 10h. Instanced Floating Golden Sky Lanterns / Fireflies
     const GLOW_COUNT = 42;
@@ -2677,7 +2783,7 @@ export class BattleScene3D {
         phase: Math.random() * Math.PI * 2,
       });
     }
-    this.sceneryGroup.add(this.ambientGlowInst);
+    this.farSceneryGroup.add(this.ambientGlowInst);
     this._buildFestival(terraceY);
   }
 
@@ -2702,7 +2808,7 @@ export class BattleScene3D {
     this.flukes = voxelProp([[fin,-0.75,0,0, 1.7,0.75,5.6],[blue,-1.9,0,0, 0.86,0.7,7.4]], distant);
     this.flukes.position.set(-7.73,0.68,0);
     this.whale.add(this.flukes);
-    this.sceneryGroup.add(this.whale);
+    this.farSceneryGroup.add(this.whale);
     this.sceneryDetail.push(this.whale);
 
     this.flock = [];
@@ -2863,7 +2969,11 @@ export class BattleScene3D {
     this._sunColorCurrent.lerp(this._sunColorTarget, t);
     this._cloudColorCurrent.lerp(this._cloudColorTarget, t);
     this._fogDensityCurrent += (this._fogDensityTarget - this._fogDensityCurrent) * t;
-    this.scene.fog.density = this._fogDensityCurrent;
+    const fogMult = this.viewDistance === 'low' ? 1.28 : this.viewDistance === 'medium' ? 1.08 : 1.0;
+    this.scene.fog.density = this._fogDensityCurrent * fogMult;
+    if (this._lowBackdropMat && this.lowBackdropGroup?.visible) {
+      this._lowBackdropMat.color.copy(this._fogCurrent).lerp(this._skyHorizonCurrent, 0.25);
+    }
 
     if (this.quality === 'low') targetHemiIntensity += 0.24;
     this.sunLight.intensity += (targetSunIntensity - this.sunLight.intensity) * Math.min(1, dt * 3);
@@ -2918,7 +3028,7 @@ export class BattleScene3D {
     }
 
     // Subtle Minecraft torch flame pixel flicker
-    if (this.torchFlames && this.quality !== 'low') {
+    if (this.torchFlames && this.quality !== 'low' && this.viewDistance !== 'low') {
       for (let i = 0; i < this.torchFlames.length; i++) {
         const tf = this.torchFlames[i];
         const pulse = 0.88 + Math.sin(this.time * 11 + tf.phase) * 0.16;
@@ -2927,7 +3037,7 @@ export class BattleScene3D {
     }
 
     // Gentle wind-driven waving on fortified wall & citadel pennants
-    if (this.sceneryFlags && this.quality !== 'low') {
+    if (this.sceneryFlags && this.quality !== 'low' && this.viewDistance !== 'low') {
       const windAmp = 0.06 + Math.min(0.22, Math.abs(wind) * 0.04);
       const windSpeed = 3.2 + Math.min(5.0, Math.abs(wind) * 0.8);
       for (let i = 0; i < this.sceneryFlags.length; i++) {
@@ -3046,8 +3156,7 @@ export class BattleScene3D {
         const wx = gameToWorldX(su.x);
         const wz = laneToWorldZ(su.laneOffset + su.tornado.drift);
         const outside = Math.abs(wx) >= VOXEL_COLS / 2 || Math.abs(wz) >= TERRAIN_HALF_Z;
-        const outsideFloor = outside ? this.sceneryGroup.position.y +
-          (wz <= -10 && wz >= -37 && Math.abs(wx) <= 63 ? 2 : 0) : null;
+        const outsideFloor = outside ? this._getOutsideGroundY(wx, wz) : null;
         let wy;
         let groundY;
         let slopeAngle = 0;
@@ -3251,7 +3360,20 @@ export class BattleScene3D {
     smoothCameraVector(this.controls.target, this.targetLookAt, this._smartLookVelocity, dt, 1.6, SMART_LOOK_SPEED);
   }
 
+  _getOutsideGroundY(wx, wz) {
+    const baseY = this.sceneryGroup.position.y;
+    if (this.viewDistance === 'low') {
+      const onScreenPlinth = Math.abs(wx) <= 18 && wz <= -13.3 && wz >= -25.3;
+      return baseY + (onScreenPlinth ? 2 : 0);
+    }
+    const onCourtyard = wz <= -10 && wz >= -37 && Math.abs(wx) <= 63;
+    return baseY + (onCourtyard ? 2 : 0);
+  }
+
   _standGroundOffset() {
+    if (this.viewDistance !== 'high') {
+      return this.sceneryGroup.position.y - (FOREST_STANDS.nominalGroundY + FOREST_STANDS.firstStep);
+    }
     return this.sceneryGroup.position.y + 2 - FOREST_STANDS.nominalGroundY;
   }
 
@@ -3322,6 +3444,10 @@ export class BattleScene3D {
     let fans = null;
     if (type === 'unit_die' || type === 'castle_hit') fans = 1 - payload.side;
     if (type === 'charge_shout') fans = payload.side;
+    if (type === 'dragon_slayer' && (payload.side === 0 || payload.side === 1)) {
+      fans = payload.side;
+      this.scoreboard.spectators.reactionAt = this.time;
+    }
     if (type === 'commander_skill' && (payload.side === 0 || payload.side === 1)) {
       this.commanderSkillPulse[payload.side] = 1.65;
       fans = payload.side;
@@ -3336,9 +3462,13 @@ export class BattleScene3D {
     }
     if (this.presetName === 'smart' && this.presetLerpActive) {
       if (type === 'castle_hit') this._focusSmartCamera(payload.x, payload.y, payload.destroyed ? 5 : 3);
-      else if (type === 'dragon_fire' && payload.boss) {
+      else if (type === 'dragon_slayer') {
+        this._focusSmartCamera(payload.x, payload.y, 3, true);
+      } else if (type === 'dragon_swoop') {
+        this._focusSmartCamera(payload.x, payload.y - 26, 3, true);
+      } else if (type === 'dragon_fire' && payload.boss) {
         this._focusSmartCamera((payload.sourceX + payload.x) / 2, (payload.sourceY + payload.y) / 2, 2);
-      } else if (type === 'dragon_fire' || type === 'dragon_grab') {
+      } else if (type === 'dragon_fire' || (type === 'dragon_grab' && !payload.swoop)) {
         this._focusSmartCamera(payload.x, payload.y, 2, type === 'dragon_grab' && !payload.rider);
       } else if (type === 'charge_shout') this._focusSmartCamera(payload.x, payload.y, 1);
     }
@@ -3426,23 +3556,27 @@ export class BattleScene3D {
 
     // 2. Sky, weather, fog, lighting, clouds, river, torch flicker
     this._updateWeather(sim, safeDt);
-    if (this.quality !== 'low') {
+    const showArena = this.viewDistance !== 'low';
+    const showFar = this.viewDistance === 'high';
+    if (this.quality !== 'low' && showArena) {
       const sceneryUpdateDue = this.time >= (this._nextCrowdUpdate ?? 0);
       // Match new throws to a hand before drawing their first frame, even on medium quality.
       const needsReleasePose = sim.crowdStones?.some((stone) => stone.active && !stone.releasePoint);
       if (sceneryUpdateDue || needsReleasePose) this._updateCrowd(sim);
       if (sceneryUpdateDue) {
-        this._updateForestVisitors();
-        this._updateMoatWildlife();
+        if (showFar) {
+          this._updateForestVisitors();
+          this._updateMoatWildlife();
+        }
         this._nextCrowdUpdate = this.time + (this.quality === 'medium' ? 0.083 : 0);
       }
     }
-    if (this.quality !== 'low' && this.backdropCastles?.length) {
+    if (this.quality !== 'low' && showFar && this.backdropCastles?.length) {
       for (const entry of this.backdropCastles) {
         updateCommanderCastleDecor(entry.castle, this.time, safeDt);
       }
     }
-    if (this.quality !== 'low') this._updateFireworks(sim, safeDt);
+    if (this.quality !== 'low' && showFar) this._updateFireworks(sim, safeDt);
     this._updateAtmosphere(sim, safeDt, matchup);
     this._updateAirdrop(sim);
     this._updateForestSign(sim);
@@ -3478,7 +3612,11 @@ export class BattleScene3D {
     this._syncCovers(sim, !inIntro);
     this._updateSnowmen(sim, !inIntro);
     if (!inIntro) this._syncUnits(sim, safeDt);
-    updateDragonBoss(this.dragonObj, inIntro ? null : sim.dragon, this.time, this.camera, safeDt, newRound);
+    const bossFireGroundY = !inIntro && sim.dragon?.alive &&
+      (sim.dragon.firePhase === 'windup' || sim.dragon.firePhase === 'breath')
+      ? this.getTerrainWorldY(sim, gameToWorldX(sim.dragon.fireX ?? sim.dragon.x), laneToWorldZ(sim.dragon.fireLane ?? 0))
+      : null;
+    updateDragonBoss(this.dragonObj, inIntro ? null : sim.dragon, this.time, this.camera, safeDt, newRound, bossFireGroundY);
     this._syncArrows(sim);
 
     // 6. VFX (pass terrain sampler so Mage beams, domes, and thunderbolts sit flush)
@@ -3598,7 +3736,7 @@ export class BattleScene3D {
     this.moatWater.material.opacity = 0.66;
     this.moatWater.position.set(0, terraceY * 0.63, (far + near) / 2);
     this.moatWater.rotation.x = -Math.PI / 2;
-    this.sceneryGroup.add(this.moatWater);
+    this.arenaSceneryGroup.add(this.moatWater);
 
     const { cobblestone, stoneBricks } = this.mcMats;
     const stoneCount = 28;
@@ -3609,12 +3747,12 @@ export class BattleScene3D {
       bank.position.set(x, terraceY / 2, MOAT_BANK_Z + 0.035);
       const coping = makeBox(section - 0.055, 0.22, 0.82, stoneBricks);
       coping.position.set(x, terraceY + 0.055, MOAT_BANK_Z + 0.015);
-      this.sceneryGroup.add(bank, coping);
+      this.arenaSceneryGroup.add(bank, coping);
     }
     for (const side of [-1, 1]) {
       const endBank = makeBox(0.58, terraceY, depth, cobblestone);
       endBank.position.set(side * (MOAT_HALF_WIDTH + 0.29), terraceY / 2, (near + far) / 2);
-      this.sceneryGroup.add(endBank);
+      this.arenaSceneryGroup.add(endBank);
     }
     this._buildMoatWildlife();
   }
@@ -3622,7 +3760,7 @@ export class BattleScene3D {
   _buildMoatWildlife() {
     const group = new THREE.Group();
     group.position.copy(this.moatWater.position);
-    this.sceneryGroup.add(group);
+    this.farSceneryGroup.add(group);
     const palette = new THREE.MeshLambertMaterial();
     const ducks = [];
     const fish = [];
@@ -3700,7 +3838,7 @@ export class BattleScene3D {
   _buildForestVisitors(terraceY, makeBox) {
     const group = new THREE.Group();
     group.position.y = terraceY;
-    this.sceneryGroup.add(group);
+    this.farSceneryGroup.add(group);
     const palette = new THREE.MeshLambertMaterial();
     const addVoxels = (parent, parts) => {
       const mesh = voxelProp(parts, palette);
@@ -3935,6 +4073,11 @@ export class BattleScene3D {
   _updateForestSign(sim) {
     const { sign, debris, terraceY } = this.forestSign;
     const state = sim.forestSign;
+    if (state.phase === 'forest' && this.viewDistance !== 'high') {
+      sign.visible = false;
+      debris.visible = false;
+      return;
+    }
     sign.visible = state.phase !== 'broken';
     debris.visible = state.phase === 'broken';
     if (state.phase === 'forest') {
@@ -4069,6 +4212,7 @@ export class BattleScene3D {
   }
 
   _updateScoreboardSpectators(sim) {
+    if (this.viewDistance === 'low') return;
     const crowd = this.scoreboard.spectators;
     const lineup = `${sim.roundGeneration}:${sim.commanders.join('/')}`;
     if (crowd.lineup !== lineup) {
@@ -4386,7 +4530,8 @@ export class BattleScene3D {
       const wave = Math.sin(t * m.speed + m.phase);
       const elapsed = t - (this.cheerStart[m.side] ?? -Infinity) - Math.abs(m.x)*0.021;
       const cheer = elapsed > 0 && elapsed < 1.55 ? Math.sin(elapsed*Math.PI/1.55) : 0;
-      const size = m.ringside ? 1.35 : 1;
+      const hiddenForest = m.z > 0 && this.viewDistance !== 'high';
+      const size = hiddenForest ? 0 : (m.ringside ? 1.35 : 1);
       const hop = Math.max(0, wave)**2 * m.hopAmp * (excitement + 1.35*cheer);
       const impact = this.standImpact;
       const startleAge = impact ? t - impact.time : Infinity;
@@ -4658,6 +4803,7 @@ export class BattleScene3D {
     const t = this.time;
     this._updateScoreboard(sim, matchup);
     this._updateScoreboardSpectators(sim);
+    if (this.viewDistance !== 'high') return;
     if (this.whale.visible) {
       const phase = t * 0.054 - 0.28;
       this.whale.position.set(65*Math.sin(phase),33+1.2*Math.sin(t*0.68),-49+8*Math.cos(phase));
@@ -4787,6 +4933,81 @@ export class BattleScene3D {
     this.renderer.setPixelRatio(targetDpr);
   }
 
+  setViewDistance(level) {
+    const v = level === 'low' || level === 'medium' ? level : 'high';
+    this.viewDistance = v;
+    this._nextCrowdUpdate = 0;
+    this._applyVisibility();
+  }
+
+  _applyVisibility() {
+    const q = this.quality || 'high';
+    const v = this.viewDistance || 'high';
+    const showArena = v !== 'low';
+    const showFar = v === 'high';
+
+    if (this.lowBackdropGroup) this.lowBackdropGroup.visible = v === 'low';
+    if (this.arenaSceneryGroup) this.arenaSceneryGroup.visible = showArena;
+    if (this.farSceneryGroup) this.farSceneryGroup.visible = showFar;
+
+    // Bring the scoreboard closer to the battlefield when village cottages are hidden.
+    if (this.scoreboardGroup) {
+      const targetZ = v === 'low' ? -21.5 : v === 'medium' ? -24.5 : -37.5;
+      if (this.scoreboardGroup.position.z !== targetZ) {
+        this.scoreboardGroup.position.z = targetZ;
+        this.scoreboardGroup.updateMatrixWorld(true);
+        if (this.presetName === 'scoreboard') {
+          this.presetLerpActive = true;
+          this._fitScoreboardCamera();
+        }
+      }
+    }
+
+    for (const prop of (this.arenaEdgeProps || [])) {
+      if (prop) prop.visible = showArena;
+    }
+    if (this.scoreboard?.spectators?.batches) {
+      for (const batch of this.scoreboard.spectators.batches) {
+        batch.visible = showArena;
+      }
+      if (showArena) this.scoreboard.spectators.nextUpdate = 0;
+    }
+
+    for (const detail of this.sceneryDetail) detail.visible = showFar && q !== 'low';
+    for (const detail of (this.highOnlyDetail || [])) detail.visible = showFar && q === 'high';
+    for (const detail of [this.ambientGlowInst, this.chimneySmokeInst]) {
+      if (detail) detail.visible = showFar && q === 'high';
+    }
+    for (const detail of [this.birdLeftWingInst, this.birdRightWingInst]) {
+      if (detail) detail.visible = showFar && q !== 'low';
+    }
+    const cloudStep = v === 'low'
+      ? Infinity
+      : v === 'medium'
+        ? (q === 'low' ? 4 : 2)
+        : (q === 'high' ? 1 : q === 'medium' ? 2 : 4);
+    for (let i = 0; i < this.clouds.length; i++) {
+      this.clouds[i].group.visible = Number.isFinite(cloudStep) && i % cloudStep === 0;
+    }
+    for (const mesh of (this.crowdMeshes || [])) if (mesh) mesh.visible = showArena && q !== 'low';
+    if (this.moatWildlife?.group) this.moatWildlife.group.visible = showFar && q !== 'low';
+    if (this.forestVisitors?.group) this.forestVisitors.group.visible = showFar && q !== 'low';
+    if (this.fireworkInst) {
+      const showFw = showFar && q !== 'low';
+      this.fireworkInst.visible = showFw;
+      if (!showFw) {
+        this.fireworkInst.count = 0;
+        if (this._fwRockets) this._fwRockets.length = 0;
+        if (this._fwParticles) {
+          for (let i = 0; i < this._fwParticles.length; i++) this._fwParticles[i].active = false;
+        }
+      }
+    }
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
   setQuality(level) {
     const q = level === 'low' || level === 'medium' ? level : 'high';
     this.quality = q;
@@ -4815,31 +5036,7 @@ export class BattleScene3D {
     }
     if (this.rimLight) this.rimLight.visible = q !== 'low';
 
-    for (const detail of this.sceneryDetail) detail.visible = q !== 'low';
-    for (const detail of (this.highOnlyDetail || [])) detail.visible = q === 'high';
-    for (const detail of [this.ambientGlowInst, this.chimneySmokeInst]) {
-      if (detail) detail.visible = q === 'high';
-    }
-    for (const detail of [this.birdLeftWingInst, this.birdRightWingInst]) {
-      if (detail) detail.visible = q !== 'low';
-    }
-    const cloudStep = q === 'high' ? 1 : q === 'medium' ? 2 : 4;
-    for (let i = 0; i < this.clouds.length; i++) {
-      this.clouds[i].group.visible = i % cloudStep === 0;
-    }
-    for (const mesh of (this.crowdMeshes || [])) if (mesh) mesh.visible = q !== 'low';
-    if (this.moatWildlife?.group) this.moatWildlife.group.visible = q !== 'low';
-    if (this.forestVisitors?.group) this.forestVisitors.group.visible = q !== 'low';
-    if (this.fireworkInst) {
-      this.fireworkInst.visible = q !== 'low';
-      if (q === 'low') {
-        this.fireworkInst.count = 0;
-        if (this._fwRockets) this._fwRockets.length = 0;
-        if (this._fwParticles) {
-          for (let i = 0; i < this._fwParticles.length; i++) this._fwParticles[i].active = false;
-        }
-      }
-    }
+    this._applyVisibility();
     if (this.vfx) {
       this.vfx.qualityScale = q === 'high' ? 1.0 : q === 'medium' ? 0.55 : 0.22;
     }

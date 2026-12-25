@@ -20,6 +20,7 @@ import {
   MAX_PARTICLES,
   MAX_POPUPS,
   MAX_BLASTS,
+  MAX_DRAGON_FIRES,
   WIND_STREAK_COUNT,
   RAIN_COUNT,
   INITIAL_POOL,
@@ -264,6 +265,7 @@ function clampCol(x) {
 
 function createTornadoFlight() {
   return { slot: -1, lift: 0, carry: 0, drift: 0, fallSpeed: 0, dragonHeld: false, dropSpeed: 0, dragonCarrier: 0, bossSwoop: 0,
+    swoopUpSpeed: 0, swoopVx: 0, swoopVz: 0, swoopSpin: 0,
     standThrow: createStandThrow() };
 }
 
@@ -280,11 +282,31 @@ function isOutsideField(position) {
     Math.abs(laneToWorldZ(position.laneOffset + (position.tornado?.drift ?? 0))) >= FIELD_ROWS / 2;
 }
 
+function createDragonFire() {
+  return {
+    active: false,
+    element: 'fire',
+    strikeCount: 0,
+    x: 200,
+    laneOffset: 0,
+    radius: 32,
+    laneRadius: 14,
+    timer: 0,
+    maxDuration: 6.0,
+    tickTimer: 0,
+  };
+}
+
 function createDragonState(hp = 220, alive = false) {
   return {
     alive, x: 200, y: 82, vx: -44, laneOffset: 0, bobPhase: 0, hp, maxHp: hp,
     fireTimer: 2.4, fireFlash: 0, hurtFlash: 0, grabPhase: 'idle', grabTimer: 5, grabSerial: -1,
     swoopPhase: 'idle', swoopTimer: 9, swoopX: 200, swoopLane: 0,
+    swoopPhaseTimer: 0, swoopDir: -1, swoopRadius: 72, swoopLaneRadius: 24,
+    firePhase: 'idle', firePhaseTimer: 0, fireDuration: 0.95, fireDir: -1,
+    fireElement: 'fire',
+    fireX: 200, fireY: 240, fireLane: 0, fireRadius: 32, fireLaneRadius: 14,
+    fireTickTimer: 0, fireIgnited: false,
   };
 }
 
@@ -400,6 +422,7 @@ function createUnit() {
     chargeRefresh: false,
     forcedDive: false,
     forcedDiveMark: false,
+    _dragonFireTickedAt: -10.0,
     _mageClass: '',
     _shieldClass: '',
     _trollHpScaled: false,
@@ -534,6 +557,7 @@ function resetUnit(u) {
   u.forcedDive = false;
   u.forcedDiveMark = false;
   u._scorchTickedAt = -10.0;
+  u._dragonFireTickedAt = -10.0;
   u._mageClass = '';
   u._shieldClass = '';
   u._trollHpScaled = false;
@@ -636,6 +660,7 @@ export class ArcherSim {
     }));
     this.crowdStoneTimer = 0.2;
     this.crowdThrowsFromFront = true;
+    this.crowdStonesEnabled = true;
 
     this.stuckArrows = Array.from({ length: MAX_STUCK_ARROWS }, () => ({
       active: false,
@@ -795,6 +820,7 @@ export class ArcherSim {
     this.bannerTimer = 0.0;
     this.bannerText = '';
     this.shakeFrames = 0;
+    this.terrainShift = null;
 
     this.autoStrategy = [true, true];
     this.autoRecruit = [true, true];
@@ -808,6 +834,7 @@ export class ArcherSim {
     this.commanderState = [createCommanderState(), createCommanderState()];
     this.elementalTerrain = [-1, -1];
     this.groundZones = Array.from({ length: MAX_GROUND_ZONES }, createGroundZone);
+    this.dragonFires = Array.from({ length: MAX_DRAGON_FIRES }, createDragonFire);
 
     this.animTick = 0;
     this.rng = 0x20040518 >>> 0;
@@ -1169,7 +1196,8 @@ export class ArcherSim {
         key === '_customReworkCfg' ||
         key === 'commanderSpecOverrides' ||
         key === 'experimentalFormationRoleOrders' ||
-        key === '_prevReload'
+        key === '_prevReload' ||
+        key === 'terrainShift'
       ) continue;
       state[key] = value;
     }
@@ -1190,6 +1218,7 @@ export class ArcherSim {
           key === 'commanderSpecOverrides' ||
           key === 'experimentalFormationRoleOrders' ||
           key === '_prevReload' ||
+          key === 'terrainShift' ||
           key === 'rulesMode' ||
           key === 'pendingRulesMode' ||
           key === '_mageSpawnCounter' ||
@@ -1199,7 +1228,8 @@ export class ArcherSim {
           key === 'commanders' ||
           key === 'autoRandomEnemyCommander' ||
           key === 'commanderState' ||
-          key === 'groundZones'
+          key === 'groundZones' ||
+          key === 'dragonFires'
         ) continue;
         if (key === 'roundWins' && !Object.hasOwn(source, key)) continue;
         if (key === 'elementalTerrain') {
@@ -1309,6 +1339,12 @@ export class ArcherSim {
       } else {
         next.groundZones = Array.from({ length: MAX_GROUND_ZONES }, createGroundZone);
       }
+      if (Array.isArray(source.dragonFires) && source.dragonFires.length === MAX_DRAGON_FIRES) {
+        const baseFire = createDragonFire();
+        next.dragonFires = source.dragonFires.map(z => copySaveValue({ ...baseFire, ...z }, baseFire));
+      } else {
+        next.dragonFires = Array.from({ length: MAX_DRAGON_FIRES }, createDragonFire);
+      }
       const drop = next.airdrop;
       if (!['waiting', 'falling', 'landed'].includes(drop.phase) || drop.x < 0 || drop.x >= GAME_WIDTH ||
           !AIRDROP_REWARDS[drop.reward] || ![-1, 0, 1].includes(drop.owner) || drop.progress < 0 || drop.progress > 1) return false;
@@ -1356,6 +1392,7 @@ export class ArcherSim {
       ? source._shieldSpawnCounter.map((v) => Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0)
       : [0, 0];
     Object.assign(this, next);
+    this.terrainShift = null;
     this._applyRulesConfig(getProductionReworkConfig(this.rulesMode));
     if (this.commanders[0] && this.commanders[0] === this.commanders[1]) {
       // A duplicate lineup from an older save needs a fresh round so role and castle bonuses are initialized together.
@@ -1741,6 +1778,7 @@ export class ArcherSim {
     const selected = TERRAIN_PROFILES.findIndex(([id]) => id === sandboxTerrain);
     const kind = selected >= 0 ? selected : this._nextRand() % TERRAIN_PROFILES.length;
     this.terrainProfile = sandboxTerrain === 'flat' ? 'flat' : TERRAIN_PROFILES[kind][0];
+    this.terrainShift = null;
     const phase = this._randUnit() * 1.5;
 
     for (let x = 0; x < GAME_WIDTH; x++) {
@@ -1837,13 +1875,153 @@ export class ArcherSim {
     this.terrainVersion++;
   }
 
-  _smoothTerrain() {
+  _smoothTerrain(arr = this.terrainY) {
     const maxSlope = 2;
     for (let x = 1; x < GAME_WIDTH; x++) {
-      this.terrainY[x] = Math.max(this.terrainY[x], this.terrainY[x - 1] - maxSlope);
+      arr[x] = Math.max(arr[x], arr[x - 1] - maxSlope);
     }
     for (let x = GAME_WIDTH - 2; x >= 0; x--) {
-      this.terrainY[x] = Math.max(this.terrainY[x], this.terrainY[x + 1] - maxSlope);
+      arr[x] = Math.max(arr[x], arr[x + 1] - maxSlope);
+    }
+  }
+
+  _syncGroundHeights() {
+    for (let i = 0; i < TEAM_SIZE; i++) {
+      this.leftTeam[i].groundY = this._unitGroundY(this.leftTeam[i]);
+      this.rightTeam[i].groundY = this._unitGroundY(this.rightTeam[i]);
+    }
+    if (this.leftCatapult) this.leftCatapult.groundY = this.terrainY[clampCol(this.leftCatapult.x)];
+    if (this.rightCatapult) this.rightCatapult.groundY = this.terrainY[clampCol(this.rightCatapult.x)];
+  }
+
+  _buildEarthquakeTarget(fromY) {
+    const out = new Int16Array(GAME_WIDTH);
+    const numBumps = 4 + (this._nextRand() % 3);
+    const bumps = [];
+    let hasRise = false;
+    let hasDip = false;
+    for (let b = 0; b < numBumps; b++) {
+      const cx = (b + 0.15 + this._randUnit() * 0.7) / numBumps;
+      const sigma = 0.08 + this._randUnit() * 0.10;
+      const curH = fromY[clampCol(cx * (GAME_WIDTH - 1))];
+      let sign;
+      if (curH < 185) sign = 1;
+      else if (curH > 238) sign = -1;
+      else sign = (this._nextRand() & 1) ? 1 : -1;
+      if (sign < 0) hasRise = true;
+      else hasDip = true;
+      const amp = 32 + this._randUnit() * 34;
+      bumps.push({ cx, sigma, sign, amp });
+    }
+    if (!hasRise) bumps[this._nextRand() % numBumps].sign = -1;
+    else if (!hasDip) bumps[this._nextRand() % numBumps].sign = 1;
+
+    const baseLevel = 208 + (this._randUnit() - 0.5) * 28;
+    const waveFreq = 2.5 + this._randUnit() * 3.5;
+    const wavePhase = this._randUnit() * Math.PI * 2;
+    const waveAmp = 10 + this._randUnit() * 14;
+
+    const sampleRaw = (x) => {
+      const nx = x / (GAME_WIDTH - 1);
+      let h = baseLevel + Math.sin(nx * Math.PI * waveFreq + wavePhase) * waveAmp;
+      for (let b = 0; b < bumps.length; b++) {
+        const bp = bumps[b];
+        const d = (nx - bp.cx) / bp.sigma;
+        h += bp.sign * bp.amp * Math.exp(-d * d);
+      }
+      return Math.max(150, Math.min(262, h));
+    };
+
+    const pad = CASTLE_HALF_WIDTH * 2 + 2;
+    const clampPad = (h) => Math.max(186, Math.min(250, Math.round(h)));
+    let leftPadY = clampPad(sampleRaw(pad));
+    let rightPadY = clampPad(sampleRaw(GAME_WIDTH - 1 - pad));
+    const nudgePad = (targetY, curY) => {
+      if (Math.abs(targetY - curY) >= 10) return targetY;
+      const dir = curY < 218 ? 1 : -1;
+      return clampPad(curY + dir * (10 + Math.round(this._randUnit() * 8)));
+    };
+    leftPadY = nudgePad(leftPadY, fromY[pad]);
+    rightPadY = nudgePad(rightPadY, fromY[GAME_WIDTH - 1 - pad]);
+
+    for (let x = 0; x < GAME_WIDTH; x++) {
+      if (x < pad) {
+        out[x] = leftPadY;
+      } else if (x >= GAME_WIDTH - pad) {
+        out[x] = rightPadY;
+      } else {
+        const rawH = sampleRaw(x);
+        const edgeY = x < GAME_WIDTH / 2 ? leftPadY : rightPadY;
+        const t = Math.min(1, Math.min(x - pad, GAME_WIDTH - 1 - pad - x) / 24);
+        const s = t * t * (3 - 2 * t);
+        out[x] = Math.max(150, Math.min(262, Math.round(edgeY + (rawH - edgeY) * s)));
+      }
+    }
+    this._smoothTerrain(out);
+    out.fill(out[pad], 0, pad);
+    out.fill(out[GAME_WIDTH - 1 - pad], GAME_WIDTH - pad);
+    return out;
+  }
+
+  _startEarthquakeWave(isStart = false) {
+    const from = Int16Array.from(this.terrainY);
+    const to = this._buildEarthquakeTarget(from);
+    this.terrainShift = {
+      from,
+      to,
+      t: 0.0,
+      dur: 1.6 + this._randUnit() * 0.9,
+    };
+    this.shakeFrames = Math.max(this.shakeFrames, isStart ? 7 : 4);
+    this._emit('earthquake', { phase: isStart ? 'start' : 'wave' });
+  }
+
+  _stopEarthquake() {
+    if (!this.terrainShift) return;
+    this.terrainShift = null;
+    this.terrainBaseline.set(this.terrainY);
+    this._syncGroundHeights();
+    this.terrainVersion++;
+    this._emit('earthquake', { phase: 'end' });
+  }
+
+  _updateTerrainShift(dt) {
+    if (this.weather !== WeatherKind.Earthquake) {
+      if (this.terrainShift) this._stopEarthquake();
+      return;
+    }
+    if (this.state !== RunState.Fighting) return;
+    if (!this.terrainShift) this._startEarthquakeWave(true);
+    const q = this.terrainShift;
+    q.t = Math.min(q.dur, q.t + dt);
+    const u = q.t / q.dur;
+    const k = u * u * (3 - 2 * u);
+    const from = q.from;
+    const to = q.to;
+    let changed = false;
+    for (let x = 0; x < GAME_WIDTH; x++) {
+      const nextY = Math.round(from[x] + (to[x] - from[x]) * k);
+      if (nextY !== this.terrainY[x]) {
+        this.terrainY[x] = nextY;
+        this.terrainBaseline[x] = nextY;
+        changed = true;
+      } else if (this.terrainBaseline[x] !== nextY) {
+        this.terrainBaseline[x] = nextY;
+      }
+    }
+    if (changed) {
+      this._syncGroundHeights();
+      this.terrainVersion++;
+    }
+    if ((this.animTick % 12) === 0) {
+      this.shakeFrames = Math.max(this.shakeFrames, 2);
+    }
+    if (q.t >= q.dur) {
+      this.terrainY.set(to);
+      this.terrainBaseline.set(to);
+      this._syncGroundHeights();
+      this.terrainVersion++;
+      this._startEarthquakeWave(false);
     }
   }
 
@@ -1903,6 +2081,7 @@ export class ArcherSim {
       this.blasts[i].radius = DRAGON_BREATH_RADIUS;
     }
     this.shakeFrames = 0;
+    this.terrainShift = null;
 
     this._generateTerrain(roundNum);
     this.wind = this._randUnit() * 2.0 - 1.0;
@@ -1986,6 +2165,7 @@ export class ArcherSim {
 
     this.weather = this.sandboxConfig && this.sandboxConfig.weather >= 0 ? this.sandboxConfig.weather : this._pickRandomWeather(-1);
     this.weatherTimer = 14.0 + this._randUnit() * 6.0;
+    this.terrainShift = null;
     this.lightningCooldown = 2.6 + this._randUnit() * 2.2;
     this.lightningTimer = 0.0;
     this.meteorCooldown = 1.0 + this._randUnit() * 0.9;
@@ -1999,6 +2179,10 @@ export class ArcherSim {
       const hp = 6000; // boss 血量 6000
       this.dragon = createDragonState(hp, true);
     } else this.dragon = createDragonState();
+    for (const z of this.dragonFires) {
+      z.active = false;
+      z.timer = 0;
+    }
 
     this.state = RunState.Fighting;
     this.stateTimer = 0;
@@ -2885,6 +3069,9 @@ export class ArcherSim {
         team[i].burnTicks = 0;
         team[i].burnTickTimer = 0.0;
       }
+    }
+    for (const z of this.dragonFires) {
+      if (z.active && (z.element || 'fire') === 'fire') z.timer = Math.min(z.timer, 0.35);
     }
     const cx = this.getCastleX(side === 0);
     this._addPopup(cx, this.terrainY[clampCol(cx)] - 60.0, '祈雨');
@@ -4281,18 +4468,54 @@ export class ArcherSim {
     dragon.hurtFlash = 0.22;
     if (dragon.hp === 0) {
       dragon.alive = false;
+      dragon.swoopPhase = 'idle';
+      dragon.swoopPhaseTimer = 0;
+      dragon.firePhase = 'idle';
+      dragon.firePhaseTimer = 0;
+      dragon.fireFlash = 0;
+      dragon.fireIgnited = false;
       this.roundStats[attackerSide === 0 || attackerSide === 1 ? attackerSide : 0].kills++;
       if (attackerSide === 0 || attackerSide === 1) {
         this._addScore(500);
+        this.shakeFrames = Math.max(this.shakeFrames, 12);
         this.dragonSlayerBuff = { side: attackerSide, timer: 90 };
-        this._showBanner(`巨龙已斩！${attackerSide === 0 ? '蓝方' : '红方'}龙血觉醒：全军 攻击+15% 攻速+10%`, 2.4);
-        // 全军金色光环特效
-        for (const team of [this.leftTeam, this.rightTeam]) for (const u of team) {
-          if (!u.alive || u.garrisonSlot >= 0) continue;
-          if ((u.leftSide ? 0 : 1) !== attackerSide) continue;
-          if (u.tornado.lift > 0) continue;
-          this._emit('dragon_slayer', { x: u.x, y: u.groundY, laneOffset: u.laneOffset });
+        this._showBanner(`巨龙已斩！${attackerSide === 0 ? '蓝方' : '红方'}龙血觉醒：全军 攻击+15% 攻速+10%`, 3.2);
+        const winnerTeam = attackerSide === 0 ? this.leftTeam : this.rightTeam;
+        const aliveUnits = [];
+        for (let i = 0; i < winnerTeam.length; i++) {
+          const u = winnerTeam[i];
+          if (!u.alive || u.garrisonSlot >= 0 || u.tornado.lift > 0) continue;
+          aliveUnits.push(u);
         }
+        const targets = [];
+        const maxTargets = 12;
+        if (aliveUnits.length <= maxTargets) {
+          for (const u of aliveUnits) {
+            targets.push({
+              x: u.x,
+              y: u.role === Role.DragonRider ? u.flightY : u.groundY,
+              laneOffset: u.laneOffset,
+            });
+          }
+        } else {
+          for (let k = 0; k < maxTargets; k++) {
+            const u = aliveUnits[Math.floor((k * aliveUnits.length) / maxTargets)];
+            targets.push({
+              x: u.x,
+              y: u.role === Role.DragonRider ? u.flightY : u.groundY,
+              laneOffset: u.laneOffset,
+            });
+          }
+        }
+        this._emit('dragon_slayer', {
+          side: attackerSide,
+          x: dragon.x,
+          y: dragon.y,
+          laneOffset: dragon.laneOffset,
+          castleX: this.getCastleX(attackerSide === 0),
+          duration: 90,
+          targets,
+        });
       } else {
         this._showBanner('巨龙已斩!', 1.3);
       }
@@ -5972,16 +6195,21 @@ export class ArcherSim {
   }
 
   _updateDragon(dt) {
+    this._updateDragonFires(dt);
     const dragon = this.dragon;
     if (!dragon.alive) return;
     dragon.hurtFlash = Math.max(0, dragon.hurtFlash - dt);
     dragon.fireFlash = Math.max(0, dragon.fireFlash - dt);
     dragon.bobPhase += dt * 3.4;
-    dragon.grabTimer -= dt;
-    if (this._updateDragonSwoop(dt)) return;
-    if (dragon.grabPhase !== 'idle' || dragon.grabTimer <= 0) {
-      if (this._updateDragonGrab(dt)) return;
+    if (dragon.firePhase && dragon.firePhase !== 'idle') {
+      this._updateDragonFire(dt);
+      return;
     }
+    if (dragon.grabPhase !== 'idle') {
+      dragon.grabPhase = 'idle';
+      dragon.grabSerial = -1;
+    }
+    if (this._updateDragonSwoop(dt)) return;
 
     dragon.x = Math.max(55, Math.min(345, dragon.x + dragon.vx * dt));
     if (dragon.x === 55) dragon.vx = Math.abs(dragon.vx);
@@ -5992,24 +6220,258 @@ export class ArcherSim {
     dragon.fireTimer -= dt;
     if (dragon.fireTimer > 0) return;
 
-    const troops = [...this.leftTeam, ...this.rightTeam];
-    const targets = troops.filter(unit => this._dragonCanGrab(unit) && Math.abs(unit.x - dragon.x) <= 130);
-    dragon.fireTimer = targets.length ? 2.4 + this._randUnit() * 1.2 : 0.6;
-    if (!targets.length) return;
-    const { x, laneOffset, groundY } = targets[this._nextRand() % targets.length];
-    const radius = 32, laneRadius = 14;
-    for (const unit of troops) {
-      if (!this._dragonCanGrab(unit)) continue;
-      const distance = Math.hypot((unit.x - x) / radius, (unit.laneOffset - laneOffset) / laneRadius);
-      if (distance <= 1) this._damageUnit(unit, Math.round(27 - 11 * distance), false, false, false, false, false);
+    const cluster = this._findDensestDragonCluster(32, 14, 1);
+    if (!cluster) {
+      dragon.fireTimer = 0.6;
+      return;
     }
-    const direction = x < dragon.x ? -1 : 1;
-    dragon.vx = direction * Math.abs(dragon.vx);
-    dragon.fireFlash = 0.36;
-    this._emit('dragon_fire', {
-      side: -1, boss: true, x, y: groundY, laneOffset, radius, laneRadius,
-      sourceX: dragon.x + direction * 16, sourceY: dragon.y + 4, sourceLane: dragon.laneOffset,
-    });
+    if (Math.abs(cluster.x - dragon.x) > 165) {
+      dragon.vx = (cluster.x >= dragon.x ? 1 : -1) * Math.max(Math.abs(dragon.vx || 44), 60);
+      dragon.fireTimer = 0.25;
+      return;
+    }
+    const fireX = Math.max(40, Math.min(360, cluster.x));
+    const fireLane = cluster.laneOffset;
+    const elements = ['fire', 'ice', 'poison', 'thunder'];
+    dragon.fireElement = elements[this._nextRand() % elements.length];
+    dragon.fireDir = fireX < dragon.x ? -1 : 1;
+    dragon.vx = dragon.fireDir * 44;
+    dragon.fireX = fireX;
+    dragon.fireLane = fireLane;
+    dragon.fireY = this.terrainY[clampCol(fireX)];
+    dragon.fireRadius = 32;
+    dragon.fireLaneRadius = 14;
+    dragon.firePhase = 'windup';
+    dragon.firePhaseTimer = 0.42;
+    dragon.fireDuration = 0.95;
+    dragon.fireTickTimer = 0;
+    dragon.fireIgnited = false;
+  }
+
+  _updateDragonFire(dt) {
+    const dragon = this.dragon;
+    dragon.firePhaseTimer = Math.max(0, dragon.firePhaseTimer - dt);
+    const dir = dragon.fireDir || (dragon.vx < 0 ? -1 : 1);
+    dragon.vx = dir * Math.abs(dragon.vx || 44);
+
+    if (dragon.firePhase === 'windup') {
+      const forwardDist = (dragon.fireX - dragon.x) * dir;
+      if (forwardDist < 68) {
+        dragon.x = Math.max(55, Math.min(345, dragon.x - dir * Math.min(80 * dt, 68 - forwardDist)));
+      } else if (forwardDist > 125) {
+        dragon.x = Math.max(55, Math.min(345, dragon.x + dir * Math.min(80 * dt, forwardDist - 125)));
+      }
+      const hoverY = 84 + Math.sin(dragon.bobPhase) * 6;
+      dragon.y += (hoverY - dragon.y) * Math.min(1, dt * 4);
+      dragon.y = Math.max(dragon.y, this._dragonMinY(dragon.x));
+      dragon.laneOffset += (dragon.fireLane * 0.55 - dragon.laneOffset) * Math.min(1, dt * 3.5);
+      dragon.fireY = this.terrainY[clampCol(dragon.fireX)];
+
+      if (dragon.firePhaseTimer <= 0) {
+        dragon.firePhase = 'breath';
+        dragon.fireDuration = 0.95;
+        dragon.firePhaseTimer = 0.95;
+        dragon.fireFlash = 0.95;
+        dragon.fireTickTimer = 0.14;
+        dragon.fireIgnited = false;
+        this._emit('dragon_fire', {
+          side: -1, boss: true,
+          element: dragon.fireElement || 'fire',
+          x: dragon.fireX, y: dragon.fireY, laneOffset: dragon.fireLane,
+          radius: dragon.fireRadius, laneRadius: dragon.fireLaneRadius,
+          sourceX: Math.max(0, Math.min(GAME_WIDTH, dragon.x + dir * 52)),
+          sourceY: dragon.y - 7,
+          sourceLane: dragon.laneOffset,
+        });
+      }
+      return;
+    }
+
+    // 'breath' phase
+    const forwardDist = (dragon.fireX - dragon.x) * dir;
+    if (forwardDist < 56) {
+      dragon.x = Math.max(55, Math.min(345, dragon.x - dir * 32 * dt));
+    }
+    dragon.y += (82 + Math.sin(dragon.bobPhase * 1.4) * 4 - dragon.y) * Math.min(1, dt * 4);
+    dragon.y = Math.max(dragon.y, this._dragonMinY(dragon.x));
+    dragon.fireY = this.terrainY[clampCol(dragon.fireX)];
+
+    dragon.fireTickTimer -= dt;
+    if (!dragon.fireIgnited && dragon.fireTickTimer <= 0) {
+      dragon.fireIgnited = true;
+      const elem = dragon.fireElement || 'fire';
+      const radius = dragon.fireRadius;
+      const laneRadius = dragon.fireLaneRadius;
+      const troops = [...this.leftTeam, ...this.rightTeam];
+      const thunderHits = [];
+
+      if (elem === 'thunder') {
+        this.shakeFrames = Math.max(this.shakeFrames, 6);
+        this._emit('thunder', { side: -1, x: dragon.fireX, y: dragon.fireY, laneOffset: dragon.fireLane, color: 0xa78bfa });
+      }
+
+      let hitCount = 0;
+      for (const unit of troops) {
+        if (!this._dragonCanGrab(unit)) continue;
+        const distance = Math.hypot((unit.x - dragon.fireX) / radius, (unit.laneOffset - dragon.fireLane) / laneRadius);
+        if (distance > 1) continue;
+        hitCount++;
+        if (elem === 'ice') {
+          this._damageUnit(unit, Math.round(16 - 6 * distance), false, false, false, false, false);
+          if (unit.alive) this._applyIceHit(unit);
+        } else if (elem === 'poison') {
+          this._damageUnit(unit, Math.round(14 - 5 * distance), false, false, false, false, false);
+          if (unit.alive) {
+            if (unit.poisonTicks === 0) unit.poisonTickTimer = 1.0;
+            unit.poisonTicks = Math.max(unit.poisonTicks, 5);
+            unit.poisonDmg = Math.max(unit.poisonDmg || 0, 4);
+          }
+        } else if (elem === 'thunder') {
+          this._damageUnit(unit, Math.round(22 - 8 * distance), false, false, false, false, false);
+          if (unit.alive) {
+            unit.paralyzeTimer = Math.max(unit.paralyzeTimer, 0.9);
+          }
+          if (thunderHits.length < 4) thunderHits.push(unit);
+        } else {
+          this._damageUnit(unit, Math.round(20 - 8 * distance), false, false, false, false, false);
+          if (unit.alive) {
+            if (unit.burnTicks === 0) unit.burnTickTimer = 1.0;
+            unit.burnTicks = Math.max(unit.burnTicks, 3);
+          }
+        }
+      }
+
+      if (elem === 'thunder' && thunderHits.length >= 2) {
+        for (let k = 0; k < thunderHits.length - 1; k++) {
+          const a = thunderHits[k];
+          const b = thunderHits[k + 1];
+          this._emit('chain_lightning', {
+            x1: a.x, y1: a.groundY - 12, lane1: a.laneOffset,
+            x2: b.x, y2: b.groundY - 12, lane2: b.laneOffset,
+            color: 0xa78bfa,
+          });
+        }
+      }
+
+      if (hitCount > 0) {
+        if (elem === 'ice') this._addPopup(dragon.fireX, dragon.fireY - 22, '寒冰吐息');
+        else if (elem === 'poison') this._addPopup(dragon.fireX, dragon.fireY - 22, '剧毒吐息');
+        else if (elem === 'thunder') this._addPopup(dragon.fireX, dragon.fireY - 22, '雷霆吐息');
+      }
+
+      const zoneDuration = elem === 'poison' ? 6.5 : elem === 'thunder' ? 5.0 : 6.0;
+      this._spawnDragonFire(dragon.fireX, dragon.fireLane, radius, laneRadius, zoneDuration, elem);
+      this._emit('dragon_fire_impact', {
+        side: -1, boss: true,
+        element: elem,
+        x: dragon.fireX, y: dragon.fireY, laneOffset: dragon.fireLane,
+        radius, laneRadius,
+      });
+    }
+
+    if (dragon.firePhaseTimer <= 0) {
+      dragon.firePhase = 'idle';
+      dragon.fireTimer = 2.8 + this._randUnit() * 1.4;
+    }
+  }
+
+  _spawnDragonFire(x, laneOffset, radius, laneRadius, duration = 6.0, element = 'fire') {
+    let slot = null;
+    let oldest = this.dragonFires[0];
+    for (const z of this.dragonFires) {
+      if (z.active && (z.element || 'fire') === element &&
+          Math.abs(z.x - x) < 12 && Math.abs(z.laneOffset - laneOffset) < 6) {
+        z.x = (z.x + x) * 0.5;
+        z.laneOffset = (z.laneOffset + laneOffset) * 0.5;
+        z.radius = Math.max(z.radius, radius);
+        z.laneRadius = Math.max(z.laneRadius, laneRadius);
+        z.timer = duration;
+        z.maxDuration = duration;
+        return;
+      }
+      if (!z.active && !slot) slot = z;
+      if (z.timer < oldest.timer) oldest = z;
+    }
+    const target = slot || oldest;
+    target.active = true;
+    target.element = element;
+    target.strikeCount = 0;
+    target.x = x;
+    target.laneOffset = laneOffset;
+    target.radius = radius;
+    target.laneRadius = laneRadius;
+    target.timer = duration;
+    target.maxDuration = duration;
+    target.tickTimer = 0.5;
+  }
+
+  _updateDragonFires(dt) {
+    if (!this.dragonFires) return;
+    for (const z of this.dragonFires) {
+      if (!z.active) continue;
+      z.timer -= dt;
+      if (z.timer <= 0) {
+        z.active = false;
+        z.timer = 0;
+        continue;
+      }
+      z.tickTimer -= dt;
+      if (z.tickTimer > 0) continue;
+      z.tickTimer += 0.5;
+      const elem = z.element || 'fire';
+      let strikeTarget = null;
+      if (elem === 'thunder') z.strikeCount = (z.strikeCount || 0) + 1;
+      for (const team of [this.leftTeam, this.rightTeam]) {
+        for (let i = 0; i < TEAM_SIZE; i++) {
+          const unit = team[i];
+          if (!this._dragonCanGrab(unit)) continue;
+          const dist = Math.hypot((unit.x - z.x) / z.radius, (unit.laneOffset - z.laneOffset) / z.laneRadius);
+          if (dist > 1) continue;
+          if ((unit._dragonFireTickedAt ?? -10) >= this.battleTime - 0.42) continue;
+          unit._dragonFireTickedAt = this.battleTime;
+          if (elem === 'ice') {
+            const dmg = Math.max(2, Math.round(4 - 2 * dist));
+            this._damageUnit(unit, dmg, false, false, false, false, false);
+            if (unit.alive) {
+              unit.iceSlowTimer = Math.max(unit.iceSlowTimer, 2.0);
+              unit.attackSlowTimer = Math.max(unit.attackSlowTimer, 1.5);
+              if (dist <= 0.55 && unit.freezeTimer <= 0 && unit.freezeImmuneTimer <= 0) {
+                unit.freezeTimer = 1.6;
+              }
+            }
+          } else if (elem === 'poison') {
+            const dmg = Math.max(2, Math.round(5 - 2 * dist));
+            this._damageUnit(unit, dmg, false, false, false, false, false);
+            if (unit.alive) {
+              if (unit.poisonTicks === 0) unit.poisonTickTimer = 1.0;
+              unit.poisonTicks = Math.max(unit.poisonTicks, 4);
+              unit.poisonDmg = Math.min(7, Math.max(unit.poisonDmg || 0, 4) + (dist <= 0.55 ? 1 : 0));
+            }
+          } else if (elem === 'thunder') {
+            const dmg = Math.max(3, Math.round(6 - 2 * dist));
+            this._damageUnit(unit, dmg, false, false, false, false, false);
+            if (unit.alive) {
+              unit.paralyzeTimer = Math.max(unit.paralyzeTimer, 0.35);
+              if (!strikeTarget) strikeTarget = unit;
+            }
+          } else {
+            const dmg = Math.max(3, Math.round(7 - 3 * dist));
+            this._damageUnit(unit, dmg, false, false, false, false, false);
+            if (unit.alive) {
+              if (unit.burnTicks === 0) unit.burnTickTimer = 1.0;
+              unit.burnTicks = Math.max(unit.burnTicks, 2);
+            }
+          }
+        }
+      }
+      if (elem === 'thunder' && z.strikeCount % 3 === 0 && strikeTarget && strikeTarget.alive) {
+        this._emit('thunder', {
+          side: -1, x: strikeTarget.x, y: strikeTarget.groundY,
+          laneOffset: strikeTarget.laneOffset, color: 0xc084fc,
+        });
+        this._damageUnit(strikeTarget, 6, false, false, false, false, false);
+      }
+    }
   }
 
   _dragonCanGrab(unit) {
@@ -6151,26 +6613,62 @@ export class ArcherSim {
     }
   }
 
-  _landThrownUnit(unit, damage, creditEnemy) {
+  _landThrownUnit(unit, damage, creditEnemy, swoop = false) {
     const flight = unit.tornado;
     unit.deployDust = 0.35;
-    this._emit('dragon_land', { x: unit.x, y: unit.groundY, laneOffset: unit.laneOffset + flight.drift });
+    this._emit('dragon_land', { x: unit.x, y: unit.groundY, laneOffset: unit.laneOffset + flight.drift, swoop });
     if (this.state === RunState.Fighting) this._damageUnit(unit, damage,
       creditEnemy && !unit.leftSide, false, false, false, creditEnemy);
   }
 
-  _findDragonSwoopCluster() {
+  _findDensestDragonCluster(radius, laneRadius, minCount = 1) {
     const troops = [...this.leftTeam, ...this.rightTeam];
     const crowd = troops.filter(unit => this._dragonCanGrab(unit));
+    if (crowd.length < minCount) return null;
     let best = null;
     for (const unit of crowd) {
-      let score = 0;
+      let count = 0;
+      let sumX = 0;
+      let sumLane = 0;
       for (const other of crowd) {
-        if (Math.abs(other.x - unit.x) <= 46 && Math.abs(other.laneOffset - unit.laneOffset) <= 13) score++;
+        if (Math.hypot((other.x - unit.x) / radius, (other.laneOffset - unit.laneOffset) / laneRadius) <= 1) {
+          count++;
+          sumX += other.x;
+          sumLane += other.laneOffset;
+        }
       }
-      if (score >= 4 && (!best || score > best.score)) best = { score, x: unit.x, laneOffset: unit.laneOffset, groundY: unit.groundY };
+      if (count < minCount) continue;
+      let finalX = unit.x;
+      let finalLane = unit.laneOffset;
+      let finalCount = count;
+      const cx = sumX / count;
+      const cLane = sumLane / count;
+      let centroidCount = 0;
+      for (const other of crowd) {
+        if (Math.hypot((other.x - cx) / radius, (other.laneOffset - cLane) / laneRadius) <= 1) centroidCount++;
+      }
+      if (centroidCount >= count) {
+        finalX = cx;
+        finalLane = cLane;
+        finalCount = centroidCount;
+      }
+      const distToDragon = Math.abs(finalX - this.dragon.x);
+      if (!best || finalCount > best.score || (finalCount === best.score && distToDragon < best.distToDragon)) {
+        best = {
+          score: finalCount,
+          x: finalX,
+          laneOffset: finalLane,
+          groundY: this.terrainY[clampCol(finalX)],
+          unit,
+          distToDragon,
+        };
+      }
     }
     return best;
+  }
+
+  _findDragonSwoopCluster() {
+    return this._findDensestDragonCluster(72, 24, 4);
   }
 
   _updateDragonSwoop(dt) {
@@ -6183,36 +6681,111 @@ export class ArcherSim {
         dragon.swoopTimer = 2.0;
         return false;
       }
-      Object.assign(dragon, { swoopPhase: 'dive', swoopX: cluster.x, swoopLane: cluster.laneOffset });
-      dragon.vx = cluster.x >= dragon.x ? Math.abs(dragon.vx) : -Math.abs(dragon.vx);
+      const swoopX = Math.max(48, Math.min(352, cluster.x));
+      const swoopDir = Math.abs(swoopX - dragon.x) >= 24
+        ? (swoopX >= dragon.x ? 1 : -1)
+        : (dragon.x <= GAME_WIDTH / 2 ? 1 : -1);
+      Object.assign(dragon, {
+        swoopPhase: 'telegraph',
+        swoopPhaseTimer: 0.55,
+        swoopDir,
+        swoopX,
+        swoopLane: cluster.laneOffset,
+        swoopRadius: 72,
+        swoopLaneRadius: 24,
+      });
+      dragon.vx = swoopDir * Math.abs(dragon.vx || 44);
       return true;
     }
 
-    const targetY = this.terrainY[clampCol(dragon.swoopX)] - 26;
+    if (dragon.swoopPhase === 'telegraph') {
+      dragon.swoopPhaseTimer = Math.max(0, (dragon.swoopPhaseTimer ?? 0) - dt);
+      const dir = dragon.swoopDir || (dragon.vx < 0 ? -1 : 1);
+      dragon.vx = dir * Math.abs(dragon.vx || 44);
+      const distAhead = (dragon.swoopX - dragon.x) * dir;
+      if (distAhead < 65) {
+        dragon.x = Math.max(50, Math.min(350, dragon.x - dir * Math.min(95 * dt, 65 - distAhead)));
+      }
+      const ascendY = Math.max(this._dragonMinY(dragon.x), 56);
+      dragon.y += (ascendY - dragon.y) * Math.min(1, dt * 4.2);
+      dragon.laneOffset += (dragon.swoopLane * 0.6 - dragon.laneOffset) * Math.min(1, dt * 3.5);
+      if (dragon.swoopPhaseTimer <= 0) {
+        dragon.swoopPhase = 'dive';
+        dragon.swoopPhaseTimer = 1.6;
+        this._emit('gust_shift', { windTarget: dir * 0.9 });
+      }
+      return true;
+    }
+
+    if (dragon.swoopPhase === 'pullout') {
+      dragon.swoopPhaseTimer = Math.max(0, (dragon.swoopPhaseTimer ?? 0) - dt);
+      const dir = dragon.swoopDir || (dragon.vx < 0 ? -1 : 1);
+      dragon.x = Math.max(50, Math.min(350, dragon.x + dir * 115 * dt));
+      if (dragon.x === 50) dragon.swoopDir = 1;
+      if (dragon.x === 350) dragon.swoopDir = -1;
+      dragon.vx = (dragon.swoopDir || dir) * Math.abs(dragon.vx || 44);
+      const pullTargetY = Math.max(this._dragonMinY(dragon.x), 74);
+      dragon.y = Math.max(pullTargetY, dragon.y - 145 * dt);
+      if (dragon.swoopPhaseTimer <= 0) {
+        dragon.swoopPhase = 'idle';
+      }
+      return true;
+    }
+
+    // 'dive' phase: high-speed angled swoop into the target cluster
+    dragon.swoopPhaseTimer = Math.max(0, (dragon.swoopPhaseTimer ?? 1.6) - dt);
+    const targetY = this.terrainY[clampCol(dragon.swoopX)] - 24;
     const dx = dragon.swoopX - dragon.x;
     const dy = targetY - dragon.y;
-    dragon.x += Math.max(-150 * dt, Math.min(150 * dt, dx));
-    dragon.y += Math.max(-150 * dt, Math.min(150 * dt, dy));
-    dragon.laneOffset += (dragon.swoopLane - dragon.laneOffset) * Math.min(1, dt * 5);
-    if (Math.abs(dx) > 6 || Math.abs(dy) > 5) return true;
+    dragon.x += Math.max(-210 * dt, Math.min(210 * dt, dx));
+    dragon.y += Math.max(-210 * dt, Math.min(210 * dt, dy));
+    dragon.laneOffset += (dragon.swoopLane - dragon.laneOffset) * Math.min(1, dt * 7);
+    if (dragon.swoopPhaseTimer > 0 && (Math.abs(dx) > 7 || Math.abs(dy) > 6)) return true;
 
-    // 触发冲击：范围内单位全部被卷上天空（直线升起后坠落，无龙卷风特效）
-    dragon.swoopPhase = 'idle';
+    // 触发贴地暴风冲击：真实抛物线 + 螺旋掀飞范围内单位，随后振翅拉升
+    const dir = dragon.swoopDir || (dragon.vx < 0 ? -1 : 1);
+    const radius = dragon.swoopRadius || 72;
+    const laneRadius = dragon.swoopLaneRadius || 24;
+    dragon.swoopPhase = 'pullout';
+    dragon.swoopPhaseTimer = 0.70;
     dragon.swoopTimer = 10 + this._randUnit() * 5;
-    dragon.fireFlash = 0.5;
-    const radius = 72, laneRadius = 24; // 范围比龙卷风大 150%
+    dragon.fireFlash = 0.55;
+    this.shakeFrames = Math.max(this.shakeFrames, 10);
+
     const troops = [...this.leftTeam, ...this.rightTeam];
     let launched = 0;
     for (const victim of troops) {
       if (!this._dragonCanGrab(victim)) continue;
-      const distance = Math.hypot((victim.x - dragon.swoopX) / radius, (victim.laneOffset - dragon.swoopLane) / laneRadius);
+      const ox = (victim.x - dragon.swoopX) / radius;
+      const oz = (victim.laneOffset - dragon.swoopLane) / laneRadius;
+      const distance = Math.hypot(ox, oz);
       if (distance > 1) continue;
-      this._damageUnit(victim, Math.round(24 - 10 * distance), false, false, false, false, false);
+      this._damageUnit(victim, Math.round(18 - 8 * distance), false, false, false, false, false);
       if (!victim.alive || victim.garrisonSlot >= 0 || victim.tornado.lift > 0) continue;
+
+      let nx = ox;
+      let nz = oz;
+      const normLen = Math.hypot(nx, nz);
+      if (normLen < 0.08) {
+        const ang = victim.spawnSerial * 2.39996;
+        nx = Math.cos(ang);
+        nz = Math.sin(ang);
+      } else {
+        nx /= normLen;
+        nz /= normLen;
+      }
+      const liftFactor = 1.0 - 0.35 * distance;
+      const outward = 16 + 24 * distance;
+      const swirl = 18;
+
       const flight = victim.tornado;
       flight.slot = -1;
       flight.carry = 0;
-      flight.bossSwoop = 1.15;
+      flight.bossSwoop = 1;
+      flight.swoopUpSpeed = (168 + (victim.spawnSerial % 5) * 9) * liftFactor;
+      flight.swoopVx = nx * outward - nz * swirl + dir * 10;
+      flight.swoopVz = (nz * outward + nx * swirl) * 0.42;
+      flight.swoopSpin = (victim.spawnSerial % 2 ? 1 : -1) * (6.2 + (victim.spawnSerial % 4) * 1.5);
       flight.lift = 0.01;
       flight.fallSpeed = 0;
       flight.dropSpeed = 0;
@@ -6223,7 +6796,7 @@ export class ArcherSim {
       victim.drawing = false;
       victim.chargeDistance = 0;
       victim.thrownToCastle = false;
-      this._emit('dragon_grab', { x: victim.x, y: victim.groundY - 12, laneOffset: victim.laneOffset, rider: false });
+      this._emit('dragon_grab', { x: victim.x, y: victim.groundY - 12, laneOffset: victim.laneOffset, rider: false, swoop: true });
       launched++;
     }
     if (launched > 0) {
@@ -6231,55 +6804,10 @@ export class ArcherSim {
     }
     this._emit('dragon_swoop', {
       side: -1, boss: true, x: dragon.swoopX, y: this.terrainY[clampCol(dragon.swoopX)],
-      laneOffset: dragon.swoopLane, radius, laneRadius,
+      laneOffset: dragon.swoopLane, radius, laneRadius, dir,
       sourceX: dragon.x, sourceY: dragon.y, sourceLane: dragon.laneOffset,
       launched, tornado: false,
     });
-    return true;
-  }
-
-  _updateDragonGrab(dt) {
-    const dragon = this.dragon;
-    const troops = [...this.leftTeam, ...this.rightTeam];
-    if (dragon.grabPhase === 'idle') {
-      const targets = troops.filter(unit => this._dragonCanGrab(unit));
-      dragon.grabTimer = 1;
-      if (!targets.length) return false;
-      dragon.grabSerial = targets[this._nextRand() % targets.length].spawnSerial;
-      dragon.grabPhase = 'dive';
-      dragon.grabTimer = 3.6;
-    }
-
-    const target = troops.find(unit => unit.alive && unit.spawnSerial === dragon.grabSerial);
-    if (dragon.grabTimer <= 0 || !target ||
-        (dragon.grabPhase === 'dive' && !this._dragonCanGrab(target))) {
-      if (target?.tornado.dragonHeld && target.tornado.dragonCarrier === 0) this._releaseDragonVictim(target, dragon.grabTimer <= 0);
-      dragon.grabPhase = 'idle';
-      dragon.grabSerial = -1;
-      dragon.grabTimer = 5 + this._randUnit() * 3;
-      dragon.fireTimer = Math.max(0.65, dragon.fireTimer);
-      return false;
-    }
-
-    if (dragon.grabPhase === 'dive') {
-      const dx = target.x - dragon.x;
-      if (Math.abs(dx) > 2) dragon.vx = Math.sign(dx) * 44;
-      dragon.x += Math.max(-125 * dt, Math.min(125 * dt, dx));
-      dragon.y += Math.max(-125 * dt, Math.min(125 * dt, target.groundY - 24 - dragon.y));
-      dragon.laneOffset += (target.laneOffset - dragon.laneOffset) * Math.min(1, dt * 5);
-      if (Math.abs(dx) > 6 || Math.abs(target.groundY - 24 - dragon.y) > 4 ||
-          Math.abs(target.laneOffset - dragon.laneOffset) > 2) return true;
-
-      dragon.grabPhase = 'carry';
-      dragon.grabTimer = 1.9;
-      this._grabWithDragon(target, 0);
-    }
-
-    dragon.x = Math.max(35, Math.min(365, dragon.x + dragon.vx * dt));
-    if (dragon.x === 35) dragon.vx = Math.abs(dragon.vx);
-    if (dragon.x === 365) dragon.vx = -Math.abs(dragon.vx);
-    dragon.y = Math.max(this._dragonMinY(dragon.x), dragon.y - 116 * dt);
-    this._carryDragonVictim(target, dragon.x, dragon.y, dragon.laneOffset, 23);
     return true;
   }
 
@@ -6288,8 +6816,15 @@ export class ArcherSim {
       ? WEATHER_KINDS[(WEATHER_KINDS.indexOf(this.weather) + 1) % WEATHER_KINDS.length]
       : migrateWeatherKind(targetWeather);
     if (!WEATHER_KINDS.includes(next)) return;
+    const prevWeather = this.weather;
+    if (prevWeather === WeatherKind.Earthquake && next !== WeatherKind.Earthquake) {
+      this._stopEarthquake();
+    }
     this.weather = next;
     this.weatherTimer = 14.0 + this._randUnit() * 6.0;
+    if (next === WeatherKind.Earthquake) {
+      this.terrainShift = null;
+    }
     if (this.sandboxConfig && this.sandboxConfig.weather >= 0) this.sandboxConfig.weather = this.weather;
     if (this.weather === WeatherKind.Storm) {
       this.lightningCooldown = Math.min(this.lightningCooldown, 0.8);
@@ -6309,6 +6844,7 @@ export class ArcherSim {
     else if (weather === WeatherKind.Snow) this._showBanner('大雪纷飞! 双方攻速降低', 1.2);
     else if (weather === WeatherKind.Tornado) this._showBanner('龙卷风来袭！小心被卷上天空', 1.3);
     else if (weather === WeatherKind.Dragon) this._showBanner('巨龙来袭！巨龙已加入战场', 1.6);
+    else if (weather === WeatherKind.Earthquake) this._showBanner('地动山摇！地形持续随机升降', 1.4);
     if (weather === WeatherKind.Rain || weather === WeatherKind.Storm) {
       this._emit('rain', {});
     }
@@ -6356,6 +6892,7 @@ export class ArcherSim {
         onWeatherChanged(this, this.weather, false, -1);
       }
     }
+    this._updateTerrainShift(dt);
 
     if (this.weather === WeatherKind.Rain || this.weather === WeatherKind.Storm) {
       const fallSpd = this.weather === WeatherKind.Storm ? 210.0 : 155.0;
@@ -6576,9 +7113,9 @@ export class ArcherSim {
         const riderGrab = flight.dragonCarrier > 0;
         if (flight.dragonHeld && this.state === RunState.Fighting) {
           const opponents = unit.leftSide ? this.rightTeam : this.leftTeam;
-          const holding = riderGrab ? opponents.some(rider => rider.alive && rider.spawnSerial === flight.dragonCarrier &&
+          const holding = riderGrab && opponents.some(rider => rider.alive && rider.spawnSerial === flight.dragonCarrier &&
             rider.flightPhase === FlightPhase.GrabCarry && rider.riderGrabSerial === unit.spawnSerial &&
-            rider.freezeTimer <= 0 && rider.tornado.lift === 0) : this.dragon.alive;
+            rider.freezeTimer <= 0 && rider.tornado.lift === 0);
           if (holding) continue;
         }
         flight.dragonHeld = false;
@@ -6598,11 +7135,36 @@ export class ArcherSim {
         continue;
       }
       if (flight.bossSwoop > 0) {
-        // boss 俯冲卷起：直线升空，随后自由落体
-        flight.bossSwoop -= dt;
-        const maxLift = unit.role === Role.DragonRider ? 52 : 120;
-        flight.lift = Math.min(maxLift, flight.lift + 110 * dt);
-        if (flight.bossSwoop <= 0) flight.fallSpeed = 28;
+        // boss 俯冲卷起：真实重力抛物线 + 轻度螺旋掀飞，落地触发摔落反馈
+        flight.lift += (flight.swoopUpSpeed - 0.5 * GRAVITY * dt) * dt;
+        flight.swoopUpSpeed -= GRAVITY * dt;
+        if (flight.swoopUpSpeed > 18) {
+          const rot = 1.6 * dt;
+          const cosR = Math.cos(rot);
+          const sinR = Math.sin(rot);
+          const nvx = flight.swoopVx * cosR - flight.swoopVz * sinR;
+          const nvz = flight.swoopVx * sinR + flight.swoopVz * cosR;
+          flight.swoopVx = nvx;
+          flight.swoopVz = nvz;
+        }
+        const drag = Math.exp(-1.15 * dt);
+        unit.x = Math.max(24, Math.min(376, unit.x + flight.swoopVx * dt));
+        flight.drift = Math.max(-16 - unit.laneOffset, Math.min(16 - unit.laneOffset, flight.drift + flight.swoopVz * dt));
+        flight.swoopVx *= drag;
+        flight.swoopVz *= drag;
+        if (flight.lift <= 0) {
+          flight.lift = 0;
+          flight.bossSwoop = 0;
+          flight.swoopUpSpeed = 0;
+          flight.swoopVx = 0;
+          flight.swoopVz = 0;
+          flight.swoopSpin = 0;
+          this._landThrownUnit(unit, 6, false, true);
+          unit.laneOffset = Math.max(-16, Math.min(16, unit.laneOffset + flight.drift));
+          flight.drift = 0;
+        }
+        unit.groundY = this._unitGroundY(unit);
+        unit.vx = 0;
         continue;
       }
       const vortex = this.tornadoes[flight.slot];
@@ -6660,7 +7222,20 @@ export class ArcherSim {
     this._emit('explosion', { x, y, radius });
   }
 
+  setCrowdStonesEnabled(enabled) {
+    this.crowdStonesEnabled = Boolean(enabled);
+    if (!this.crowdStonesEnabled) {
+      for (const stone of this.crowdStones) {
+        stone.active = false;
+        stone.restTime = 0.0;
+        stone.releasePoint = null;
+      }
+      this.crowdStoneTimer = 0.2;
+    }
+  }
+
   _updateCrowdStones(dt) {
+    if (!this.crowdStonesEnabled) return;
     this.crowdStoneTimer -= dt;
     if (this.crowdStoneTimer <= 0.0) {
       this.crowdStoneTimer += 0.34 + this._randUnit() * 0.12;

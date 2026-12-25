@@ -2540,6 +2540,17 @@ function addWingWeb(parent, material, sign, chord, span, leadingX, height, steps
 const TROT_OFFSETS = [0, Math.PI, Math.PI, 0];
 const GALLOP_OFFSETS = [0, 0.75, 2.8, 3.55];
 const DRAGON_BREATH_BLOCKS = 32;
+const BOSS_BREATH_BLOCKS = 64;
+const bossFirePalette = [0xfffbeb, 0xfde047, 0xf97316, 0xdc2626, 0x9a3412].map((color) => new THREE.Color(color));
+const bossIcePalette = [0xf0f9ff, 0xbae6fd, 0x38bdf8, 0x0284c7, 0x1e3a8a].map((color) => new THREE.Color(color));
+const bossPoisonPalette = [0xf7fee7, 0xbef264, 0x4ade80, 0x16a34a, 0x14532d].map((color) => new THREE.Color(color));
+const bossThunderPalette = [0xffffff, 0xe9d5ff, 0xa78bfa, 0x7c3aed, 0x38bdf8].map((color) => new THREE.Color(color));
+const BOSS_BREATH_PALETTES = {
+  fire: bossFirePalette,
+  ice: bossIcePalette,
+  poison: bossPoisonPalette,
+  thunder: bossThunderPalette,
+};
 const breathTransform = new THREE.Object3D();
 const breathTarget = new THREE.Vector3();
 const breathPalette = [0xfff3d2, 0xf9b0ff, 0xd85bfa, 0x852fcd].map((color) => new THREE.Color(color));
@@ -4537,9 +4548,20 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     body.rotation.set(tuck * 0.31, uObj._facingYaw, -uObj._trollSpinDirection * pitch, 'YZX');
   } else if (windborne) {
     const tilt = Math.min(1, simUnit.tornado.lift / 24);
-    const spin = time * 4 + uObj.animPhase;
-    body.rotation.set(Math.sin(spin) * 0.8 * tilt, uObj._facingYaw + Math.sin(spin * 0.7) * 1.1 * tilt,
-      Math.cos(spin) * 1.2 * tilt, 'XYZ');
+    if ((simUnit.tornado.bossSwoop ?? 0) > 0) {
+      const spinRate = simUnit.tornado.swoopSpin || 6.5;
+      const tumble = time * spinRate + uObj.animPhase;
+      body.rotation.set(
+        Math.sin(tumble * 0.65) * 1.05 * tilt,
+        uObj._facingYaw + Math.sin(tumble * 0.45) * 1.6 * tilt,
+        tumble * tilt,
+        'XYZ',
+      );
+    } else {
+      const spin = time * 4 + uObj.animPhase;
+      body.rotation.set(Math.sin(spin) * 0.8 * tilt, uObj._facingYaw + Math.sin(spin * 0.7) * 1.1 * tilt,
+        Math.cos(spin) * 1.2 * tilt, 'XYZ');
+    }
   } else {
     body.rotation.set(0, uObj._facingYaw, Math.cos(uObj._facingYaw) * slopePitch, 'XYZ');
   }
@@ -5437,14 +5459,40 @@ export function createDragonBoss() {
   group.add(hpBar);
 
   batchUnitParts(root, {});
-  return { group, root, leftWing, rightWing, head, jaw, neckSegments, tailSegments, legs, seamMat, hpBar };
+
+  const mouthGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  const mouthGlow = new THREE.Mesh(getBoxGeo(0.72, 0.58, 0.62), mouthGlowMat);
+  mouthGlow.position.set(1.85, -0.26, 0);
+  mouthGlow.visible = false;
+  head.add(mouthGlow);
+
+  const breathGroup = new THREE.InstancedMesh(getBoxGeo(1, 1, 1), new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  }), BOSS_BREATH_BLOCKS);
+  breathGroup.position.set(2.05, -0.26, 0);
+  breathGroup.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  breathGroup.frustumCulled = false;
+  breathGroup.visible = false;
+  head.add(breathGroup);
+
+  return { group, root, leftWing, rightWing, head, jaw, neckSegments, tailSegments, legs, seamMat, hpBar, mouthGlow, breathGroup };
 }
 
-export function updateDragonBoss(dragonObj, simDragon, time, camera, dt = 1 / 60, newRound = false) {
+export function updateDragonBoss(dragonObj, simDragon, time, camera, dt = 1 / 60, newRound = false, fireGroundY = null) {
   const active = Boolean(simDragon && simDragon.alive === true && (simDragon.hp ?? 0) > 0);
   dragonObj.group.visible = active;
   if (!active) {
     dragonObj.yaw = undefined;
+    if (dragonObj.breathGroup) dragonObj.breathGroup.visible = false;
+    if (dragonObj.mouthGlow) dragonObj.mouthGlow.visible = false;
     return;
   }
 
@@ -5453,44 +5501,132 @@ export function updateDragonBoss(dragonObj, simDragon, time, camera, dt = 1 / 60
   const wz = laneToWorldZ(simDragon.laneOffset ?? 0);
   dragonObj.group.position.set(wx, wy, wz);
 
-  const dir = (simDragon.vx ?? simDragon.dir ?? 1) >= 0 ? 1 : -1;
+  const firePhase = simDragon.firePhase ?? 'idle';
+  const isWindup = firePhase === 'windup';
+  const isBreathing = firePhase === 'breath';
+  const swoopPhase = simDragon.swoopPhase ?? 'idle';
+  const swoopTelegraph = swoopPhase === 'telegraph';
+  const swoopDive = swoopPhase === 'dive';
+  const swoopPullout = swoopPhase === 'pullout';
+  const swoopActive = swoopPhase !== 'idle';
+  const dir = (swoopActive
+    ? (simDragon.swoopDir ?? simDragon.vx ?? 1)
+    : firePhase !== 'idle'
+      ? (simDragon.fireDir ?? simDragon.vx ?? 1)
+      : (simDragon.vx ?? simDragon.dir ?? 1)) >= 0 ? 1 : -1;
   const facing = dir >= 0 ? 0 : Math.PI;
   if (newRound || dragonObj.yaw === undefined) {
     dragonObj.yaw = facing;
     dragonObj.root.rotation.z = 0;
   }
   const turn = THREE.MathUtils.euclideanModulo(facing - dragonObj.yaw + Math.PI, Math.PI * 2) - Math.PI;
-  dragonObj.yaw += turn * (1 - Math.exp(-7 * dt));
+  const yawSpeed = (firePhase !== 'idle' || swoopActive) ? 12 : 7;
+  dragonObj.yaw += turn * (1 - Math.exp(-yawSpeed * dt));
   dragonObj.root.rotation.y = dragonObj.yaw;
   dragonObj.root.rotation.x = -turn * 0.16;
+
+  const targetWx = gameToWorldX(simDragon.fireX ?? simDragon.x ?? 200);
+  const targetWy = Number.isFinite(fireGroundY) ? fireGroundY : gameToWorldY(simDragon.fireY ?? 240);
+  const targetWz = laneToWorldZ(simDragon.fireLane ?? 0);
+  const aimPitch = -THREE.MathUtils.clamp(
+    Math.atan2(Math.max(2, wy - targetWy), Math.max(4, Math.abs(targetWx - wx))),
+    0.18,
+    0.85,
+  );
+
   const diving = simDragon.grabPhase === 'dive';
   const carrying = simDragon.grabPhase === 'carry';
-  const pitch = diving ? -0.36 : carrying ? 0.19 : 0;
-  dragonObj.root.rotation.z += (pitch - dragonObj.root.rotation.z) * (1 - Math.exp(-6 * dt));
-  dragonObj.root.position.y = Math.sin(time * 5.2 - 0.7) * 0.22;
+  const pitch = swoopDive
+    ? -0.58
+    : swoopPullout
+      ? 0.46
+      : swoopTelegraph
+        ? 0.26
+        : diving
+          ? -0.36
+          : carrying
+            ? 0.19
+            : isBreathing
+              ? aimPitch * 0.42
+              : isWindup
+                ? 0.08
+                : 0;
+  dragonObj.root.rotation.z += (pitch - dragonObj.root.rotation.z) * (1 - Math.exp(-(swoopActive ? 10 : 6) * dt));
+  dragonObj.root.position.y = swoopDive ? 0 : Math.sin(time * 5.2 - 0.7) * 0.22;
 
-  const flap = Math.sin(time * 5.2) * 0.55;
-  const tipFlap = Math.sin(time * 5.2 - 0.85) * 0.42;
+  let flap;
+  let tipFlap;
+  let wingSweep = 0;
+  if (swoopTelegraph) {
+    flap = 0.72 + Math.sin(time * 8) * 0.14;
+    tipFlap = 0.35;
+    wingSweep = -0.15;
+  } else if (swoopDive) {
+    flap = 0.22 + Math.sin(time * 16) * 0.10;
+    tipFlap = -0.25;
+    wingSweep = -0.58;
+  } else if (swoopPullout) {
+    flap = Math.sin(time * 12) * 0.78;
+    tipFlap = Math.sin(time * 12 - 0.85) * 0.52;
+    wingSweep = -0.05;
+  } else {
+    flap = Math.sin(time * 5.2) * 0.55;
+    tipFlap = Math.sin(time * 5.2 - 0.85) * 0.42;
+  }
+  const wingBlend = 1 - Math.exp(-Math.max(0, dt) * 12);
   dragonObj.leftWing.shoulder.rotation.x = flap;
   dragonObj.leftWing.tip.rotation.x = tipFlap;
   dragonObj.rightWing.shoulder.rotation.x = -flap;
   dragonObj.rightWing.tip.rotation.x = -tipFlap;
+  dragonObj.leftWing.shoulder.rotation.y += (wingSweep - dragonObj.leftWing.shoulder.rotation.y) * wingBlend;
+  dragonObj.rightWing.shoulder.rotation.y = -dragonObj.leftWing.shoulder.rotation.y;
 
-  const fireTimer = simDragon.fireTimer ?? Infinity;
-  const charge = diving || carrying ? 0 : smoothStep(1 - fireTimer / 0.36);
-  const release = smoothStep((simDragon.fireFlash ?? 0) / 0.36);
-  dragonObj.head.rotation.z = charge * -0.34 - release * 0.27;
-  dragonObj.jaw.rotation.z = -0.06 - charge * 0.5 - release * 0.44;
-  dragonObj.seamMat.emissiveIntensity = 0.4 + charge * 1.5 + release * 2.2 + (simDragon.hurtFlash ?? 0) * 3;
+  const fireDuration = simDragon.fireDuration || 0.95;
+  const breathElapsed = isBreathing
+    ? THREE.MathUtils.clamp(fireDuration - (simDragon.firePhaseTimer ?? 0), 0, fireDuration)
+    : 0;
+  const charge = isWindup
+    ? smoothStep(1 - (simDragon.firePhaseTimer ?? 0) / 0.42)
+    : 0;
+  const release = isBreathing
+    ? smoothStep(breathElapsed / 0.08) * (1 - smoothStep((breathElapsed - (fireDuration - 0.14)) / 0.14))
+    : 0;
+  const breathRecoil = isBreathing ? Math.sin(time * 28) * 0.025 : 0;
+
+  dragonObj.head.rotation.z = swoopTelegraph
+    ? 0.28
+    : swoopDive
+      ? -0.22
+      : swoopPullout
+        ? 0.18
+        : isBreathing
+          ? aimPitch * 0.4 + breathRecoil
+          : charge * 0.24;
+  dragonObj.jaw.rotation.z = swoopTelegraph
+    ? -0.56
+    : swoopDive
+      ? -0.48
+      : swoopPullout
+        ? -0.34
+        : -0.06 - charge * 0.62 - release * 0.56;
+  dragonObj.seamMat.emissiveIntensity = swoopTelegraph
+    ? 2.2 + 0.5 * Math.sin(time * 18)
+    : swoopDive
+      ? 3.0
+      : swoopPullout
+        ? 1.9
+        : 0.4 + charge * 1.5 + release * 2.2 + (simDragon.hurtFlash ?? 0) * 3;
   for (let i = 0; i < dragonObj.legs.length; i++) {
-    dragonObj.legs[i].rotation.z = (carrying ? -0.42 : diving ? -0.2 : 0.14) +
+    dragonObj.legs[i].rotation.z = (swoopDive ? -0.52 : carrying ? -0.42 : diving ? -0.2 : 0.14) +
       Math.sin(time * 5.2 - i * 0.45) * 0.10 - release * 0.32;
   }
 
   // Undulate articulated voxel neck & tail segments
   if (dragonObj.neckSegments) {
     dragonObj.neckSegments.forEach((seg, i) => {
-      seg.rotation.z = Math.sin(time * 3.0 - i * 0.6) * 0.07 - charge * 0.085 + release * 0.065;
+      seg.rotation.z = Math.sin(time * 3.0 - i * 0.6) * 0.07 +
+        (swoopDive ? -0.08 : swoopTelegraph ? 0.12 : swoopPullout ? 0.08 :
+          isBreathing ? aimPitch * 0.14 + breathRecoil * 0.4 : charge * 0.10);
     });
   }
   if (dragonObj.tailSegments) {
@@ -5498,6 +5634,94 @@ export function updateDragonBoss(dragonObj, simDragon, time, camera, dt = 1 / 60
       seg.rotation.y = Math.sin(time * 3.8 - i * 0.55) * 0.14;
       seg.rotation.z = Math.cos(time * 2.6 - i * 0.5) * 0.05;
     });
+  }
+
+  // Throat/mouth glow during windup & breath
+  const breathElem = simDragon.fireElement || 'fire';
+  const palette = BOSS_BREATH_PALETTES[breathElem] || bossFirePalette;
+  const mouthGlow = dragonObj.mouthGlow;
+  if (mouthGlow) {
+    const showGlow = isWindup || isBreathing;
+    mouthGlow.visible = showGlow;
+    if (showGlow) {
+      const pulse = isBreathing
+        ? 0.92 + Math.sin(time * 32) * 0.18
+        : 0.45 + charge * 0.65 + Math.sin(time * 18) * 0.08 * charge;
+      mouthGlow.scale.setScalar(pulse);
+      if (isWindup) {
+        mouthGlow.material.color.lerpColors(palette[2], palette[1], charge);
+        mouthGlow.material.opacity = 0.5 + charge * 0.45;
+      } else {
+        mouthGlow.material.color.copy(palette[0]);
+        mouthGlow.material.opacity = 0.72 + release * 0.25;
+      }
+    }
+  }
+
+  // Continuous 3D voxel breath stream anchored directly inside dragon's mouth
+  const breath = dragonObj.breathGroup;
+  if (breath) {
+    breath.visible = isBreathing;
+    if (isBreathing) {
+      dragonObj.group.updateMatrixWorld(true);
+      breathTarget.set(targetWx, targetWy + 0.35, targetWz);
+      breath.parent.worldToLocal(breathTarget).sub(breath.position);
+      const length = breathTarget.length();
+      if (length > 0.001) breath.quaternion.setFromUnitVectors(forwardAxis, breathTarget.normalize());
+
+      const travelTime = THREE.MathUtils.clamp(length / 58, 0.12, 0.22);
+      const streamCutoff = Math.max(0.05, fireDuration - travelTime * 0.85);
+      const isIce = breathElem === 'ice';
+      const isPoison = breathElem === 'poison';
+      const isThunder = breathElem === 'thunder';
+      const thunderTick = isThunder ? Math.floor(time * 28) * 3.1 : 0;
+      let visibleBlocks = 0;
+      for (let i = 0; i < BOSS_BREATH_BLOCKS; i++) {
+        const phase = ((breathElapsed / travelTime) - (i / BOSS_BREATH_BLOCKS));
+        const emitAge = breathElapsed - (i / BOSS_BREATH_BLOCKS) * travelTime;
+        if (emitAge < 0) continue;
+        const cycle = Math.floor(phase);
+        const emittedAt = cycle * travelTime + (i / BOSS_BREATH_BLOCKS) * travelTime;
+        if (emittedAt > streamCutoff) continue;
+        const p = phase - cycle;
+        if (p <= 0 || p >= 1) continue;
+
+        const core = i % 3 !== 2;
+        const angle = i * 2.39996 + time * 14 + p * 3.4;
+        let coneSpread = (0.14 + p * p * (1.25 + length * 0.05)) * (core ? 0.38 : 1.0);
+        if (isPoison) coneSpread *= 1.12;
+        const fade = smoothStep(p / 0.08) * (1 - smoothStep((p - 0.8) / 0.2));
+        let baseSize = (0.28 + p * 0.58) * fade * (core ? 0.95 : 0.72);
+        let stretch = (0.55 + length * (core ? 0.065 : 0.038)) * fade;
+        let offY = Math.sin(angle) * coneSpread;
+        let offZ = Math.cos(angle) * coneSpread;
+        if (isIce) {
+          stretch *= 1.25;
+          baseSize *= 0.82;
+        } else if (isPoison) {
+          baseSize *= 1.15;
+        } else if (isThunder) {
+          stretch *= 1.45;
+          baseSize *= 0.62;
+          const jitter = Math.sin(i * 7.3 + thunderTick);
+          const jitter2 = Math.cos(i * 5.1 + thunderTick * 1.3);
+          offY = jitter * (0.35 + p * 0.95) * (core ? 0.55 : 1.15);
+          offZ = jitter2 * (0.35 + p * 0.95) * (core ? 0.55 : 1.15);
+        }
+        breathTransform.position.set(p * length, offY, offZ);
+        breathTransform.rotation.set(angle, p * 0.32, -p * 0.24);
+        breathTransform.scale.set(stretch, baseSize, baseSize);
+        breathTransform.updateMatrix();
+        breath.setMatrixAt(visibleBlocks, breathTransform.matrix);
+        const colorIdx = core
+          ? Math.min(2, Math.floor(p * 3))
+          : Math.min(4, 2 + Math.floor(p * 3));
+        breath.setColorAt(visibleBlocks++, palette[colorIdx]);
+      }
+      breath.count = visibleBlocks;
+      breath.instanceMatrix.needsUpdate = true;
+      if (breath.instanceColor) breath.instanceColor.needsUpdate = true;
+    }
   }
 
   const maxHp = simDragon.maxHp || 180;

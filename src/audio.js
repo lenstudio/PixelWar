@@ -42,6 +42,7 @@ const RATE_LIMIT_MS = {
   catapult_fire: 200,
   dragon_fire: 220,
   dragon_swoop: 320,
+  dragon_slayer: 400,
   unit_die: 80,
   castle_hit: 110,
   round_win: 800,
@@ -107,6 +108,7 @@ const SFX_CONFIG = {
   catapult_fire: { url: sfxUrl('catapult_fire.mp3'), gain: 0.82, jitter: 0.04 },
   dragon_fire:   { url: sfxUrl('dragon_fire.mp3'),   gain: 0.78, jitter: 0.03 },
   dragon_swoop:  { url: sfxUrl('dragon_fire.mp3'),   gain: 0.88, jitter: 0.03 },
+  dragon_slayer: { url: sfxUrl('volley_boost.mp3'),  gain: 0.90, jitter: 0.00 },
   unit_die:      {
     urls: [
       sfxUrl('unit_die_1.mp3'),
@@ -546,6 +548,10 @@ export class GameAudio {
       return;
     }
     if (!this._unlocked || this._muted || this._sfxVolume <= 0) return;
+    if (type === 'earthquake') {
+      if (payload.phase === 'end') return;
+      type = 'earth_rumble';
+    }
     if (type === 'commander_skill') {
       type = COMMANDER_SKILL_SFX[payload.kind] || 'strategy';
     } else if (type === 'chain_lightning') {
@@ -553,6 +559,7 @@ export class GameAudio {
     }
     if (type === 'castle_hit' || type === 'unit_die') this._applaud(1-payload.side, payload.destroyed);
     if (type === 'charge_shout') this._applaud(payload.side, false);
+    if (type === 'dragon_slayer' && (payload.side === 0 || payload.side === 1)) this._applaud(payload.side, true);
     if (type === 'round_win' || type === 'game_over') this._applaud(type === 'round_win' ? 0 : 1, true);
     const cfg = SFX_CONFIG[type];
     if (!cfg) return;
@@ -609,6 +616,10 @@ export class GameAudio {
         rateScale = 1.02;
         gainScale = 0.92;
       }
+    } else if (type === 'dragon_fire') {
+      if (payload.element === 'ice') rateScale = 1.18;
+      else if (payload.element === 'poison') rateScale = 0.86;
+      else if (payload.element === 'thunder') rateScale = 1.08;
     }
 
     const jitterScale = cfg.jitter > 0 ? 1 + (Math.random() * 2 - 1) * cfg.jitter : 1.0;

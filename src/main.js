@@ -18,6 +18,7 @@ function pickRandomCommanderId(excludeId = null) {
 
 const BEST_SCORE_KEY = 'archer_duel_3d_best_score';
 const QUALITY_KEY = 'archer_duel_3d_quality';
+const VIEW_DISTANCE_KEY = 'archer_duel_3d_view_distance';
 const AUDIO_SETTINGS_KEY = 'archer_duel_3d_audio';
 const SAVE_KEY = 'archer_duel_3d_save_v1';
 const SHOW_FPS_KEY = 'archer_duel_3d_show_fps';
@@ -28,6 +29,7 @@ const MAX_FPS = 120;
 const MIN_FRAME_MS = 1000 / MAX_FPS;
 const HUD_INTERVAL = 1000 / 15;
 const QUALITY_LEVELS = ['low', 'medium', 'high'];
+const VIEW_DISTANCE_LEVELS = ['low', 'medium', 'high'];
 const SPEED_LEVELS = [1, 2, 4];
 const CAMERA_PRESETS = ['overview', 'left', 'right', 'cinematic', 'smart', 'scoreboard'];
 const CAMERA_SPEEDS = [0, 1, 2];
@@ -73,6 +75,23 @@ function loadQuality() {
 function saveQuality(q) {
   try {
     window.localStorage.setItem(QUALITY_KEY, q);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadViewDistance() {
+  try {
+    const val = window.localStorage.getItem(VIEW_DISTANCE_KEY);
+    return VIEW_DISTANCE_LEVELS.includes(val) ? val : 'high';
+  } catch {
+    return 'high';
+  }
+}
+
+function saveViewDistance(v) {
+  try {
+    window.localStorage.setItem(VIEW_DISTANCE_KEY, v);
   } catch {
     // Ignore storage errors
   }
@@ -223,6 +242,7 @@ function bootstrap() {
   let titleScreenActive = true;
   let quality = loadQuality();
   let actualQuality = quality === 'auto' ? initialAutoQuality() : quality;
+  let viewDistance = loadViewDistance();
   let sampleTime = 0;
   let sampleFrames = 0;
   let fastWindows = 0;
@@ -482,6 +502,14 @@ function bootstrap() {
       setActualQuality(quality === 'auto' ? initialAutoQuality() : quality);
       ui.setQuality(quality);
     },
+    onSetViewDistance: (v) => {
+      audio.unlock();
+      viewDistance = VIEW_DISTANCE_LEVELS.includes(v) ? v : 'high';
+      saveViewDistance(viewDistance);
+      sim.setCrowdStonesEnabled(viewDistance === 'high');
+      scene.setViewDistance(viewDistance);
+      ui.setViewDistance(viewDistance);
+    },
     onSetArrowElement: (val) => {
       audio.unlock();
       sim.setArrowElementOverride(0, val);
@@ -736,12 +764,15 @@ function bootstrap() {
   scene.setCameraPreset(cameraPreset);
   scene.setCameraSpeed(cameraSpeed);
   scene.setQuality(actualQuality);
+  scene.setViewDistance(viewDistance);
+  sim.setCrowdStonesEnabled(viewDistance === 'high');
 
   // Sync initial UI state
   ui.setSpeed(speedMultiplier);
   ui.setCameraPreset(cameraPreset);
   ui.setCameraSpeed(cameraSpeed);
   ui.setQuality(quality);
+  ui.setViewDistance(viewDistance);
   ui.setSfxMuted(audio.isMuted());
   ui.setSfxVolume(audio.getSfxVolume());
   ui.setBgmEnabled(audio.isBgmEnabled());
@@ -1092,6 +1123,7 @@ function bootstrap() {
         cameraSpeed,
         quality,
         activeQuality: actualQuality,
+        viewDistance,
         showFps,
         fps: smoothedFps > 0 ? Math.min(MAX_FPS, Math.round(smoothedFps)) : null,
         sfxMuted: audio.isMuted(),
