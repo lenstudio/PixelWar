@@ -89,10 +89,10 @@ export function buildFestival(s, terraceY) {
     [blue,-5.9,0,0, 2,2.6,3], [fin,-7.4,0.58,0, 1.2,1.7,1.7],
     [0xaa5931,0,-4.7,0, 4.4,1.65,2.15], [gold,0,-3.98,0, 4.8,0.38,2.5],
     [cream,0,-4.75,0, 1.72,1,2.24], [0xd53937,0,-4.75,0, 0.49,0.49,2.36],
-    ...[-1,1].flatMap(s => [
-      [dark,3.48,0.28,s*2.34, 0.91,1,0.18], [0xffffff,3.69,0.5,s*2.45, 0.32,0.32,0.1],
-      [0xff8f79,2.61,-0.52,s*2.36, 1.1,0.38,0.22], [fin,-1.65,-0.94,s*2.88, 2.9,0.88,1.4],
-      [dark,s*1.65,-3.22,0, 0.18,1.75,0.18],
+    ...[-1,1].flatMap(side => [
+      [dark,3.48,0.28,side*2.34, 0.91,1,0.18], [0xffffff,3.69,0.5,side*2.45, 0.32,0.32,0.1],
+      [0xff8f79,2.61,-0.52,side*2.36, 1.1,0.38,0.22], [fin,-1.65,-0.94,side*2.88, 2.9,0.88,1.4],
+      [dark,side*1.65,-3.22,0, 0.18,1.75,0.18],
     ]),
   ], distant);
   s.flukes = voxelProp([[fin,-0.75,0,0, 1.7,0.75,5.6],[blue,-1.9,0,0, 0.86,0.7,7.4]], distant);
@@ -306,11 +306,11 @@ export function buildSceneryArena(s) {
     // Stepped voxel pitched gable roof with overhanging eaves
     const roofBaseY = 0.7 + wallH;
     const steps = 4;
-    for (let s = 0; s < steps; s++) {
-      const tierD = d + 1.0 - s * 1.15;
+    for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
+      const tierD = d + 1.0 - stepIdx * 1.15;
       if (tierD <= 0.4) break;
       const slab = makeBox(w + 1.0, 0.58, tierD, roofMat, { cast: true });
-      slab.position.y = roofBaseY + 0.25 + s * 0.56;
+      slab.position.y = roofBaseY + 0.25 + stepIdx * 0.56;
       g.add(slab);
     }
     // Stone chimney
@@ -401,15 +401,15 @@ export function buildSceneryArena(s) {
     s.farSceneryGroup.add(h);
   };
   const buildVoxelSheep = (x, z, rotY = 0) => {
-    const s = new THREE.Group();
-    s.position.set(x, terraceY, z);
-    s.rotation.y = rotY;
+    const sheep = new THREE.Group();
+    sheep.position.set(x, terraceY, z);
+    sheep.rotation.y = rotY;
     const body = makeBox(0.68, 0.62, 0.92, sheepWoolMat);
     body.position.y = 0.62;
     const head = makeBox(0.4, 0.38, 0.44, horseBrownMat);
     head.position.set(0, 0.74, 0.58);
-    s.add(body, head);
-    s.farSceneryGroup.add(s);
+    sheep.add(body, head);
+    s.farSceneryGroup.add(sheep);
   };
 
   buildVoxelHorse(horseWhiteMat, -39.5, -24.5, 0.5);
@@ -579,11 +579,11 @@ export function buildSceneryArena(s) {
   keepWin.position.set(0, 7.2, 5.3);
   keep.add(keepWin);
   // Blue-slate stepped gable hall roof
-  for (let s = 0; s < 5; s++) {
-    const rw = 16.2 - s * 2.1;
-    const rd = 11.4 - s * 1.1;
+  for (let tierIdx = 0; tierIdx < 5; tierIdx++) {
+    const rw = 16.2 - tierIdx * 2.1;
+    const rd = 11.4 - tierIdx * 1.1;
     const tier = makeBox(rw, 0.95, rd, s.mcMats.blueSlate, { cast: true });
-    tier.position.y = 13.8 + s * 0.92;
+    tier.position.y = 13.8 + tierIdx * 0.92;
     keep.add(tier);
   }
   // Tall central upper watchtower rising behind the blue-slate hall

@@ -489,12 +489,12 @@ export function updateAtmosphere(s, sim, dt, matchup) {
 
   // 3. Cruising & bobbing sailing ships
   if (s.seaShips && s.quality !== 'low') {
-    for (const s of s.seaShips) {
-      s.group.position.x += s.dir * s.speed * dt;
-      if (s.group.position.x > 145) s.group.position.x = -145;
-      if (s.group.position.x < -145) s.group.position.x = 145;
-      s.group.position.y = s.baseY + Math.sin(t * 1.4 + s.phase) * 0.16;
-      s.group.rotation.z = Math.sin(t * 1.1 + s.phase) * 0.035;
+    for (const ship of s.seaShips) {
+      ship.group.position.x += ship.dir * ship.speed * dt;
+      if (ship.group.position.x > 145) ship.group.position.x = -145;
+      if (ship.group.position.x < -145) ship.group.position.x = 145;
+      ship.group.position.y = ship.baseY + Math.sin(t * 1.4 + ship.phase) * 0.16;
+      ship.group.rotation.z = Math.sin(t * 1.1 + ship.phase) * 0.035;
     }
   }
 
