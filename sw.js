@@ -20,8 +20,25 @@ const CORE_SHELL = [
   './assets/fonts/noto-sans-sc-hud.woff2',
   './assets/vendor/three/three.module.min.js',
   './assets/vendor/three/addons/controls/OrbitControls.js',
-  ...['audio.js', 'balance-rules.js', 'commanders.js', 'commander-ai.js', 'commander-avatars3d.js', 'commander-castles3d.js', 'commander-runtime.js', 'constants.js', 'icons.js', 'main.js', 'models3d.js', 'scene3d.js',
-    'simulation.js', 'ui.js', 'vfx3d.js', 'styles.css'].map((file) => `./src/${file}`),
+  ...['audio.js', 'balance-rules.js', 'commanders.css', 'commanders.js', 'commander-ai.js',
+    'commander-avatars3d.js', 'commander-castles3d.js', 'commander-runtime.js', 'constants.js',
+    'icons.js', 'main.js', 'models3d.js', 'scene3d.js',
+    'simulation.js', 'ui.js', 'vfx3d.js', 'styles.css',
+    'simulation/combat.js', 'simulation/dragon.js', 'simulation/economy.js', 'simulation/projectiles.js',
+    'simulation/state.js', 'simulation/strategies.js', 'simulation/terrain.js', 'simulation/units.js',
+    'simulation/weather.js', 'models3d/castle-base.js', 'models3d/castle-builder-kit.js', 'models3d/castle-profiles.js',
+    'models3d/castle-themes-a.js', 'models3d/castle-themes-b.js', 'models3d/castle-update.js', 'models3d/dragon-boss.js',
+    'models3d/palette-textures.js', 'models3d/projectiles.js', 'models3d/props-siege.js', 'models3d/unit-factory.js',
+    'models3d/unit-update.js', 'models3d/units-melee.js', 'models3d/units-special.js', 'models3d/voxel-primitives.js',
+    'scene3d/atmosphere.js', 'scene3d/camera.js', 'scene3d/constants.js', 'scene3d/entities.js',
+    'scene3d/environment.js', 'scene3d/scenery-arena.js', 'scene3d/scenery-details.js', 'scene3d/scoreboard.js',
+    'scene3d/textures.js', 'scene3d/world-life.js', 'vfx3d/atmosphere.js', 'vfx3d/dragon-vfx.js',
+    'vfx3d/events.js', 'vfx3d/impacts.js', 'vfx3d/primitives.js', 'vfx3d/projectiles.js',
+    'vfx3d/textures.js', 'commanders/ai-formations.js', 'commanders/ai-planner.js', 'commanders/ai-profiles-arcane.js',
+    'commanders/ai-profiles-martial.js', 'commanders/ai-snapshot.js', 'commanders/roster-arcane.js', 'commanders/roster-martial.js',
+    'commanders/hero-ai.js', 'commanders/runtime-events.js', 'commanders/runtime-helpers.js', 'commanders/runtime-modifiers.js', 'commanders/runtime-skills.js',
+    'commanders/runtime-specs.js', 'commanders/svg.js', 'ui/codex.js', 'ui/commander-select.js', 'ui/dock.js',
+    'ui/hud.js', 'ui/overlays.js', 'ui/shared.js'].map((file) => `./src/${file}`),
 ];
 
 const OFFLINE_AUDIO = [
@@ -29,8 +46,30 @@ const OFFLINE_AUDIO = [
   'hit', 'headshot', 'shield_block_1', 'shield_block_2', 'shield_block_3', 'hoofbeat', 'charge_shout',
   'explosion_1', 'explosion_2', 'explosion_3', 'explosion_4',
   'crater_1', 'crater_2', 'crater_3', 'crater_4', 'thunder', 'lightning', 'heal',
-  'ward', 'strategy', 'catapult_fire', 'dragon_fire', 'unit_die_1', 'unit_die_2', 'unit_die_3', 'unit_die_4', 'unit_die_5', 'round_win',
-  'game_over', 'volley_boost', 'gust_shift', 'gust_shift_1', 'gust_shift_2', 'rain_1', 'rain_2', 'magic_cast', 'element_impact', 'troll_attack', 'earth_rumble_1', 'earth_rumble_2',
+  'ward', 'strategy', 'catapult_fire', 'dragon_fire', 'dragon_fire_2', 'unit_die_1', 'unit_die_2', 'unit_die_3', 'unit_die_4', 'unit_die_5', 'round_win',
+  'game_over', 'volley_boost', 'gust_shift', 'gust_shift_1', 'gust_shift_2', 'rain_1', 'rain_2', 'magic_cast', 'element_impact', 'troll_attack', 'earth_rumble_1', 'earth_rumble_2', 'earth_rumble_3',
+  'strategy_strong_bow', 'strategy_fire_arrow', 'strategy_iron_wall', 'strategy_iron_cavalry',
+  'strategy_dragon_rage', 'strategy_air_control', 'strategy_recruit', 'strategy_fortify',
+  'strategy_recover', 'strategy_all_attack', 'strategy_ice_arrow', 'strategy_poison_arrow',
+  'strategy_summon_troll', 'strategy_repair', 'strategy_ambush', 'strategy_stakes',
+  'strategy_dragon_harpoon', 'strategy_fire_wall', 'strategy_sky_punish',
+  'cleanse', 'ice_thaw', 'dragon_grab', 'dragon_land', 'stand_land', 'dragon_fire_impact',
+  'dragon_swoop', 'dragon_slayer', 'castle_hit', 'castle_fire_rain',
+  'strategy_holy_heal', 'strategy_magic_shield', 'strategy_hurricane', 'strategy_arrow_rain',
+  'strategy_thunder', 'strategy_rain_dance', 'strategy_earth_shift',
+  'cmd_shield', 'cmd_sanctuary', 'cmd_fortify', 'cmd_awaken', 'cmd_snipe', 'cmd_fire_wall',
+  'cmd_freeze', 'cmd_poison_cloud', 'cmd_charge', 'cmd_recruit', 'cmd_blitz', 'cmd_wind',
+  'cmd_thunder', 'cmd_dragon_dive', 'cmd_star_circle', 'cmd_troll_frenzy', 'cmd_dice',
+  'cmd_mirror', 'cmd_blood_rage', 'cmd_phalanx', 'cmd_arcane_curtain',
+  'role_level_up_2', 'role_level_up_3',
+  'weather_clear', 'weather_rain', 'weather_storm', 'weather_meteor',
+  'weather_snow', 'weather_tornado', 'weather_dragon', 'weather_earthquake',
+  'airdrop_incoming', 'airdrop_land', 'airdrop_captured', 'upgrade_done', 'recruit_start',
+  'craftsman_repair', 'ice_freeze', 'poison_apply', 'troll_ram', 'cover_break', 'catapult_destroy',
+  'boss_swoop_telegraph', 'boss_swoop_dive', 'boss_swoop_lift', 'boss_breath_windup', 'boss_death_roar',
+  'tornado_spawn', 'tornado_lift', 'meteor_fall', 'stand_throw', 'troll_grab_throw', 'troll_slam',
+  'earth_wall_rise', 'dragon_rider_dive', 'cavalry_impact', 'mage_shield_cast', 'priest_buff',
+  'forest_sign_fly', 'forest_sign_break',
 ].map((name) => `./assets/sfx/${name}.mp3`);
 
 self.addEventListener('install', (event) => {
@@ -98,6 +137,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || !request.url.startsWith(SCOPE)) return;
   const url = new URL(request.url);
   const relative = url.pathname.slice(new URL(SCOPE).pathname.length);
+  if (relative.startsWith('admin/')) return;
   if (request.mode === 'navigate' && (relative === '' || relative === 'index.html' || relative === 'commanders.html')) {
     const targetUrl = relative === 'commanders.html' ? request.url : INDEX;
     event.respondWith((async () => {

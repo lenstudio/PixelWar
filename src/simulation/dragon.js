@@ -83,6 +83,7 @@ export function damageDragonBoss(sim, damage, attackerSide, x, y) {
     }
     sim._addParticles(dragon.x, dragon.y, 18);
     sim._addPopup(dragon.x, dragon.y - 12.0, '巨龙击杀!');
+    sim._emit('boss_death_roar', { x: dragon.x, y: dragon.y });
     sim._emit('explosion', { x: dragon.x, y: dragon.y, dragonBoss: true });
   }
 }
@@ -139,6 +140,7 @@ export function updateDragon(sim, dt) {
   dragon.fireDuration = 0.95;
   dragon.fireTickTimer = 0;
   dragon.fireIgnited = false;
+  sim._emit('boss_breath_windup', { x: dragon.x, y: dragon.y, element: dragon.fireElement });
 }
 
 export function updateDragonFire(sim, dt) {
@@ -430,6 +432,7 @@ export function tryThrowToStands(sim, unit, fromTroll = false) {
   unit.knockbackTimer = 0;
   unit.blastLiftTimer = 0;
   unit.vx = 0;
+  sim._emit('stand_throw', { x: unit.x, y });
   return true;
 }
 
@@ -591,6 +594,7 @@ export function updateDragonSwoop(sim, dt) {
       swoopLaneRadius: 24,
     });
     dragon.vx = swoopDir * Math.abs(dragon.vx || 44);
+    sim._emit('boss_swoop_telegraph', { x: dragon.x, y: dragon.y });
     return true;
   }
 
@@ -608,6 +612,7 @@ export function updateDragonSwoop(sim, dt) {
     if (dragon.swoopPhaseTimer <= 0) {
       dragon.swoopPhase = 'dive';
       dragon.swoopPhaseTimer = 1.6;
+      sim._emit('boss_swoop_dive', { x: dragon.x, y: dragon.y });
       sim._emit('gust_shift', { windTarget: dir * 0.9 });
     }
     return true;
@@ -697,6 +702,7 @@ export function updateDragonSwoop(sim, dt) {
   }
   if (launched > 0) {
     sim._addPopup(dragon.swoopX, sim.terrainY[clampCol(dragon.swoopX)] - 46, `俯冲卷起 ×${launched}`);
+    sim._emit('boss_swoop_lift', { x: dragon.swoopX, y: sim.terrainY[clampCol(dragon.swoopX)], launched });
   }
   sim._emit('dragon_swoop', {
     side: -1, boss: true, x: dragon.swoopX, y: sim.terrainY[clampCol(dragon.swoopX)],

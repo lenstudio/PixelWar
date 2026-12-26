@@ -342,11 +342,53 @@ export const ZERO_COUNTER_TABLE = Object.freeze({
   [Role.Priest]: Object.freeze({ role: Role.Cavalry, element: MagicElement.Wind }),
 });
 
-export function createCommanderState() {
+export function createHeroState(side = 0) {
+  return {
+    isHero: true,
+    alive: false,
+    leftSide: side === 0,
+    side,
+    id: null,
+    phase: 'perched', // 'perched' | 'entering' | 'active' | 'returning' | 'cooldown'
+    phaseTimer: 0,
+    cooldown: 0,
+    usedOnce: false,
+    autoReadyTimer: 0,
+    x: side === 0 ? 48 : 352,
+    groundY: 220,
+    flightY: 0,
+    laneOffset: 0,
+    facing: side === 0 ? 1 : -1,
+    vx: 0,
+    hp: 260,
+    maxHp: 260,
+    role: Role.Shield,
+    garrisonSlot: -1,
+    spawnSerial: -100 - side,
+    reloadTimer: 0,
+    specialTimer: 0,
+    entryArmorTimer: 0,
+    hurtFlash: 0,
+    attackFlash: 0,
+    blockFlash: 0,
+    hitCounter: 0,
+    chargeActive: false,
+    chargeCooldown: 0,
+    unyieldingTimer: 0,
+    unyieldingUsed: false,
+    diceValue: 0,
+    walkPhase: 0,
+    targetX: side === 0 ? 48 : 352,
+    tornado: { lift: 0, drift: 0, dragonHeld: false, standThrow: { active: false, standBlend: 0, y: 0 } },
+  };
+}
+
+export function createCommanderState(side = 0) {
   return {
     id: null,
     skillCooldown: 0,
     skillActiveTimer: 0,
+    hero: createHeroState(side),
     dormant: false,
     awakeTriggered: false,
     starlightStacks: 0,

@@ -36,6 +36,7 @@ import {
 } from './runtime-helpers.js';
 import { getAttackRateMult } from './runtime-modifiers.js';
 import { fireBonusArrowFromBow, onWeatherChanged } from './runtime-events.js';
+import { updateHeroesRuntime } from './hero-ai.js';
 
 // ============================================================================
 // 6. Active Commander Skill Status & Casting (All 24 Commanders)
@@ -229,7 +230,7 @@ export function castCommanderSkill(sim, side, { freeBypass = false } = {}) {
       for (let i = CASTLE_GUARD_COUNT + 1; i < TEAM_SIZE && spawned < 2; i++) {
         if (!team[i].alive) {
           const sx = gateX + (isLeft ? 22 + spawned * 8 : -22 - spawned * 8);
-          sim._initializeUnit(team[i], Role.Shield, isLeft, sx);
+          sim._initializeUnit(team[i], Role.Shield, isLeft, sx, { applyRoleMastery: false });
           team[i].gateGuardTimer = spec.gateGuardDur;
           team[i].deployDust = 0.5;
           spawned++;
@@ -339,6 +340,7 @@ export function castCommanderSkill(sim, side, { freeBypass = false } = {}) {
         slot.deployDust = 0.35;
         slot.hasteTimer = spec.hasteDur;
         sim.recruited[side]++;
+        sim._recordRoleProduction(side, r);
         order.active = false;
         order.remaining = 0;
       }
@@ -514,6 +516,7 @@ export function castCommanderSkill(sim, side, { freeBypass = false } = {}) {
           sim._initializeUnit(slot, st.counterRole, isLeft, isLeft ? spawnX : GAME_WIDTH - spawnX);
           slot.deployDust = 0.35;
           sim.recruited[side]++;
+          sim._recordRoleProduction(side, st.counterRole);
           order.active = false;
           order.remaining = 0;
         }
@@ -602,6 +605,7 @@ export function castCommanderSkill(sim, side, { freeBypass = false } = {}) {
 
 export function updateCommandersRuntime(sim, dt) {
   if (!sim.commanderState || sim.state !== RunState.Fighting) return;
+  updateHeroesRuntime(sim, dt);
 
   // Update ground zones (Ignis scorch & Ug poison mud)
   if (sim.groundZones) {

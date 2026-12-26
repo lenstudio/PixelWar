@@ -7,6 +7,7 @@ import {
   DRAGON_BREATH_RADIUS,
   Role,
   ROLE_COUNT,
+  getRoleMasteryBonus,
   Doctrine,
   Posture,
   ArrowKind,
@@ -49,8 +50,16 @@ import {
   DIFFICULTIES,
   LEVEL_ATTACK_BONUS,
   clampCol,
+  getUnitRoleLevel,
   isOutsideField,
 } from './state.js';
+import {
+  damageHero,
+  getActiveHero,
+  getActiveEnemyHero,
+  getHeroAuraBonuses,
+  getHeroTargetPriorityCost,
+} from '../commanders/hero-ai.js';
 
 export function resolveArrowKind(sim, a, forceFireArrow) {
   if (forceFireArrow) return ArrowKind.Fire;
@@ -100,6 +109,7 @@ export function applyIceHit(sim, unit) {
   unit.chargeDistance = 0.0;
   unit.vx = 0.0;
   sim._addPopup(unit.x, sim._hitY(unit) - 16.0, '冻结');
+  sim._emit('ice_freeze', { x: unit.x, y: sim._hitY(unit) });
 }
 
 export function scaledDamage(sim, base) {
@@ -127,6 +137,9 @@ export function attackRange(sim, a, direction) {
   }
   if (sim._reworkCfg && (a._bRangeBuffTimer || 0) > 0) {
     base *= sim._reworkCfg.priest.rangeMult;
+  }
+  if (!a.isTroll) {
+    base *= getRoleMasteryBonus(a.role, getUnitRoleLevel(a)).rangeMult ?? 1;
   }
   return base;
 }
@@ -161,8 +174,11 @@ export function attackRate(sim, a, againstCastle = false) {
     if (a.attackSlowTimer > 0.0) rate *= 0.65;
   }
   if (sim.weather === WeatherKind.Snow) rate *= SNOW_ATTACK_RATE_MULT;
+  if (a.hasteTimer > 0) rate *= 1.15;
   rate *= getAttackRateMult(sim, a, againstCastle);
   rate *= getFormationCombatModifiers(sim, a).attackRateMult;
+  rate *= getRoleMasteryBonus(a.role, getUnitRoleLevel(a)).attackRateMult ?? 1;
+  rate *= getHeroAuraBonuses(sim, a).rateMult;
   return rate;
 }
 
@@ -179,6 +195,7 @@ export function moveMultiplier(sim, a) {
       Math.abs(a.x - ELEMENTAL_TERRAIN_CENTERS[enemySide]) <= ELEMENTAL_TERRAIN_RADIUS) rate *= 0.65;
   rate *= getMoveSpeedMult(sim, a);
   rate *= getFormationCombatModifiers(sim, a).moveSpeedMult;
+  rate *= getRoleMasteryBonus(a.role, getUnitRoleLevel(a)).moveSpeedMult ?? 1;
   return rate;
 }
 
@@ -210,6 +227,71 @@ export function unitAttackDamage(sim, a, base, charge = false, target = null, op
   if (isRanged) multiplier *= formMod.rangedDmgMult;
   if (isMelee) multiplier *= formMod.meleeDmgMult;
   if (charge) multiplier *= formMod.chargeDmgMult;
+  const aRoleLv = getUnitRoleLevel(a);
+  const masteryBonus = getRoleMasteryBonus(a.role, aRoleLv);
+  multiplier *= masteryBonus.damageMult ?? 1;
+  multiplier *= getHeroAuraBonuses(sim, a).dmgMult;
+  if (charge && a.role === Role.Cavalry) {
+    multiplier *= masteryBonus.chargeDamageMult ?? 1;
+    // Cavalry Lv.3 capstone: first charge after spawn knocks back
+    if (aRoleLv >= 3 && !a._masteryCavChargeUsed && target && target.alive && !target.isTroll &&
+        target.garrisonSlot < 0 && target.role !== Role.DragonRider) {
+      a._masteryCavChargeUsed = true;
+      if (target.knockbackRecovery <= 0) {
+        const kbMult = masteryBonus.chargeKnockbackMult ?? 1;
+        target.knockbackVelocity = a.facing * 120.0 * kbMult * sim._shieldRecoil(target);
+        target.knockbackTimer = 0.28;
+        target.knockbackRecovery = 0.7;
+        target.drawing = false;
+        target.chargeDistance = 0.0;
+      }
+    }
+  }
+  // Bow Lv.3 elite skill: 穿云连珠 — every 5th shot deals +55% and pierces 1 enemy behind
+  if (a.role === Role.Bow && opts.arrow && aRoleLv >= 3) {
+    a._masteryBowShot = (a._masteryBowShot || 0) + 1;
+    if (a._masteryBowShot % 5 === 0) {
+      multiplier *= 1.55;
+      sim._addPopup(a.x, sim._hitY(a) - 18.0, '穿云!');
+      if (!sim._inEliteProc && target && target.alive) {
+        const foes = a.leftSide ? sim.rightTeam : sim.leftTeam;
+        const dir = a.facing || (a.leftSide ? 1 : -1);
+        let behind = null;
+        let bestDist = Infinity;
+        for (let i = 0; i < foes.length; i++) {
+          const e = foes[i];
+          if (!e.alive || e === target || e.garrisonSlot >= 0) continue;
+          const d = (e.x - target.x) * dir;
+          if (d > 0 && d <= 48 && d < bestDist) {
+            bestDist = d;
+            behind = e;
+          }
+        }
+        if (behind) {
+          const pierceDmg = Math.max(1, Math.round(base * multiplier * 0.7));
+          sim._inEliteProc = true;
+          try {
+            sim._damageUnit(behind, pierceDmg, a.leftSide, false, true, false, true, a);
+          } finally {
+            sim._inEliteProc = false;
+          }
+          sim._addParticles(behind.x, sim._hitY(behind), 6);
+        }
+      }
+    }
+  }
+  // Infantry Lv.3 capstone: +10% damage when outnumbered
+  if (a.role === Role.Infantry && !a.isTroll && aRoleLv >= 3) {
+    const allyTeam = a.leftSide ? sim.leftTeam : sim.rightTeam;
+    const foeTeam = a.leftSide ? sim.rightTeam : sim.leftTeam;
+    let allyAlive = 0;
+    let foeAlive = 0;
+    for (let i = 0; i < TEAM_SIZE; i++) {
+      if (allyTeam[i].alive && allyTeam[i].garrisonSlot < 0) allyAlive++;
+      if (foeTeam[i].alive && foeTeam[i].garrisonSlot < 0) foeAlive++;
+    }
+    if (allyAlive < foeAlive) multiplier *= 1.10;
+  }
   return Math.max(1, Math.round(base * multiplier));
 }
 
@@ -221,14 +303,16 @@ export function shieldRecoil(sim, a) {
       : 1.0;
   const kbResist = getFormationCombatModifiers(sim, a).kbResist;
   const infMult = sim._reworkCfg && (a.role === Role.Infantry || a._shieldClass === 'infantry') ? (sim._reworkCfg.infantry?.recoilMult ?? 1) : 1;
-  return base * getShieldRecoilMult(sim, a) * Math.max(0.1, 1.0 - kbResist) * infMult;
+  const masteryRecoil = getRoleMasteryBonus(a.role, getUnitRoleLevel(a)).recoilMult ?? 1;
+  return base * getShieldRecoilMult(sim, a) * Math.max(0.1, 1.0 - kbResist) * infMult * masteryRecoil;
 }
 
 export function breathRadius(sim, a) {
   return (
     DRAGON_BREATH_RADIUS *
     (sim.isStrategyActive(a.leftSide ? 0 : 1, Strategy.DragonRage) ? 1.2 : 1.0) *
-    getBreathRadiusMult(sim, a)
+    getBreathRadiusMult(sim, a) *
+    (getRoleMasteryBonus(a.role, getUnitRoleLevel(a)).breathRadiusMult ?? 1)
   );
 }
 
@@ -280,6 +364,7 @@ export function chooseTarget(sim, a, opponents, regroup, groundOnly = false) {
     if (dragonTarget) return dragonTarget;
   }
 
+  const myHero = getActiveHero(sim, side);
   let best = null;
   let bestCost = 1e8;
   for (let i = 0; i < TEAM_SIZE; i++) {
@@ -320,6 +405,17 @@ export function chooseTarget(sim, a, opponents, regroup, groundOnly = false) {
     if (sim.manualOrder[side] === 'focus') {
       cost += (t.hp / Math.max(1, t.maxHp)) * 100;
     }
+    // Proactively protect our commander when they are on the field (highest priority)!
+    if (myHero && myHero.alive) {
+      if (Math.abs(t.x - myHero.x) <= 56) {
+        if (a.role === Role.Shield || a.role === Role.Infantry) cost -= 120.0;
+        else if (a.role === Role.Cavalry) cost -= 90.0;
+        else if (a.role === Role.Bow || a.role === Role.Mage) cost -= 70.0;
+      }
+      if ((a.role === Role.Bow || a.role === Role.Mage) && myHero.currentTarget === t) {
+        cost -= 180.0;
+      }
+    }
     cost += getCommanderTargetPriorityOffset(sim, a, t);
     if (isDragon) {
       if (t.role === Role.Cavalry || t.role === Role.Mage) cost -= 75.0;
@@ -359,6 +455,20 @@ export function chooseTarget(sim, a, opponents, regroup, groundOnly = false) {
       if (ahead >= -2.0 && ahead <= nearest) {
         nearest = ahead;
         best = guard;
+      }
+    }
+  }
+  const enemyHero = getActiveEnemyHero(sim, side);
+  if (enemyHero && !a.spectating) {
+    const hDist = Math.abs(enemyHero.x - a.x);
+    const heroAllowed = enemyHero.flightY > 40
+      ? (isBow || a.role === Role.DragonRider)
+      : true;
+    if (heroAllowed) {
+      let heroCost = hDist + getHeroTargetPriorityCost(sim, a, enemyHero);
+      if (isBow && hDist > (enemyHero.x >= a.x ? bowRangeRight : bowRangeLeft)) heroCost += 240.0;
+      if (heroCost < bestCost) {
+        best = enemyHero;
       }
     }
   }
@@ -404,19 +514,33 @@ export function damageObject(sim, target, damage, attackerSide, x, y) {
 
 export function healUnit(sim, unit, amount, healer = null) {
   if (amount <= 0) return;
+  if (healer && healer.role === Role.Priest && unit === healer) return;
   const formHealMult = healer
     ? getFormationCombatModifiers(sim, healer).healMult
     : getFormationCombatModifiers(sim, unit).healMult;
-  const scaled = Math.max(1, Math.round(amount * getHealAmountMult(sim, healer, unit) * formHealMult));
+  const healerMasteryMult = healer
+    ? (getRoleMasteryBonus(healer.role, getUnitRoleLevel(healer)).healMult ?? 1)
+    : 1;
+  const scaled = Math.max(1, Math.round(amount * getHealAmountMult(sim, healer, unit) * formHealMult * healerMasteryMult));
   const healed = Math.min(scaled, unit.maxHp - unit.hp);
   if (healed <= 0) return;
   unit.hp += healed;
+  // Priest Lv.3 capstone: heals also cleanse debuffs
+  if (healer && healer.role === Role.Priest && getUnitRoleLevel(healer) >= 3 && sim._hasDebuff?.(unit)) {
+    sim._cleanseUnit?.(unit);
+  }
   sim.roundStats[unit.leftSide ? 0 : 1].healing += healed;
   sim._combatNumber(unit, healed, 'heal');
 }
 
 export function damageUnit(sim, t, damage, fromLeft, magic, arrow, headshot = false, creditKill = true, attacker = null) {
-  if (!t.alive || t.garrisonSlot >= 0) return;
+  if (!t || !t.alive || t.garrisonSlot >= 0) return;
+  if (t.isHero) {
+    damageHero(sim, t, damage, fromLeft, { magic, arrow, headshot, creditKill, attacker });
+    return;
+  }
+  const auraDr = getHeroAuraBonuses(sim, t).drMult;
+  if (auraDr !== 1) damage = Math.max(1, damage * auraDr);
   if (sim._reworkCfg) {
     if (sim._reworkCfg.disableShield) {
       t.protectionHp = 0;
@@ -495,16 +619,50 @@ export function damageUnit(sim, t, damage, fromLeft, magic, arrow, headshot = fa
     dmg = Math.max(1, Math.round(dmg * 0.55));
   }
 
-  if (arrow && !magic && t.role === Role.Shield) {
-    const blockChance = getShieldArrowBlockChance(sim, t);
-    if (blockChance > 0 && sim._randUnit() < blockChance) {
-      t.blockFlash = 0.2;
-      onShieldBlockArrow(sim, t);
-      if (sim.sfxHitCd <= 0.0) {
-        sim._emit('shield_block', { x: t.x, y: sim._hitY(t), laneOffset: t.laneOffset, facing: t.facing, ironWall: true });
-        sim.sfxHitCd = 0.12;
+  if (t.role === Role.Shield) {
+    const tRoleLv = getUnitRoleLevel(t);
+    const tMastery = getRoleMasteryBonus(t.role, tRoleLv);
+    const canBlock = (arrow && !magic) || Boolean(tMastery.blockAllAttacks);
+    if (canBlock && !sim._inEliteProc) {
+      const baseChance = (arrow && !magic) ? getShieldArrowBlockChance(sim, t) : 0;
+      const blockChance = Math.min(0.95, baseChance + (tMastery.arrowBlockBonus ?? 0));
+      if (blockChance > 0 && sim._randUnit() < blockChance) {
+        t.blockFlash = 0.2;
+        if (arrow && !magic) onShieldBlockArrow(sim, t);
+        if (sim.sfxHitCd <= 0.0) {
+          sim._emit('shield_block', { x: t.x, y: sim._hitY(t), laneOffset: t.laneOffset, facing: t.facing, ironWall: true });
+          sim.sfxHitCd = 0.12;
+        }
+        // Shield Lv.3 elite skill: 震荡反击 — every 3 blocks shockwave knocks back & damages nearby foes
+        if (tRoleLv >= 3) {
+          t._masteryShieldBlocks = (t._masteryShieldBlocks || 0) + 1;
+          if (t._masteryShieldBlocks % 3 === 0) {
+            const foes = t.leftSide ? sim.rightTeam : sim.leftTeam;
+            let hitCount = 0;
+            sim._inEliteProc = true;
+            try {
+              for (let i = 0; i < foes.length && hitCount < 4; i++) {
+                const e = foes[i];
+                if (!e.alive || e.garrisonSlot >= 0 || e.role === Role.DragonRider) continue;
+                if (Math.abs(e.x - t.x) > 28) continue;
+                sim._damageUnit(e, 8, t.leftSide, false, false, false, true, t);
+                if (e.alive && !e.isTroll && e.knockbackRecovery <= 0) {
+                  const pushDir = Math.sign(e.x - t.x) || (t.leftSide ? 1 : -1);
+                  e.knockbackVelocity = pushDir * 75 * sim._shieldRecoil(e);
+                  e.knockbackTimer = 0.22;
+                  e.knockbackRecovery = 0.6;
+                }
+                hitCount++;
+              }
+            } finally {
+              sim._inEliteProc = false;
+            }
+            sim._addPopup(t.x, sim._hitY(t) - 22.0, '反震!');
+            sim._addParticles(t.x, sim._hitY(t), 10);
+          }
+        }
+        return;
       }
-      return;
     }
   }
 
@@ -546,6 +704,39 @@ export function damageUnit(sim, t, damage, fromLeft, magic, arrow, headshot = fa
     formIncoming *= Math.max(0.25, 1.0 - formMod.chargeDr);
   }
   dmg = Math.max(1, Math.round(dmg * getDamageIncomingMult(sim, t, { magic, arrow, fromLeft }) * formIncoming));
+  // Shield Lv.3 capstone: nearby allies take -8% arrow damage
+  if (arrow && !magic && t.garrisonSlot < 0 && t.role !== Role.DragonRider) {
+    const allyTeam = t.leftSide ? sim.leftTeam : sim.rightTeam;
+    for (let i = 0; i < TEAM_SIZE; i++) {
+      const guard = allyTeam[i];
+      if (!guard.alive || guard.isTroll || guard.role !== Role.Shield || guard.garrisonSlot >= 0) continue;
+      if (getUnitRoleLevel(guard) >= 3 && Math.abs(guard.x - t.x) <= 28) {
+        dmg = Math.max(1, Math.round(dmg * 0.92));
+        break;
+      }
+    }
+  }
+  // Dragon Lv.3 elite skill: 烈焰风暴 — +35% burst, 3s burn, ground fire & small knockback
+  if (attacker && attacker.role === Role.DragonRider && !arrow && getUnitRoleLevel(attacker) >= 3 &&
+      t.garrisonSlot < 0 && t.role !== Role.DragonRider && !sim._inEliteProc) {
+    dmg = Math.max(1, Math.round(dmg * 1.35));
+    if ((attacker._masteryFireAt ?? -10.0) <= sim.battleTime - 3.0) {
+      attacker._masteryFireAt = sim.battleTime;
+      sim._spawnDragonFire?.(t.x, t.laneOffset ?? 0, 22, 12, 3.0, 'fire');
+      sim._addPopup(t.x, sim._hitY(t) - 24.0, '烈焰风暴!');
+      sim._addParticles(t.x, sim._hitY(t), 12);
+    }
+    if (t.hp > dmg) {
+      if (t.burnTicks === 0) t.burnTickTimer = 1.0;
+      t.burnTicks = Math.max(t.burnTicks, 3);
+      if (!t.isTroll && t.knockbackRecovery <= 0) {
+        const pushDir = Math.sign(t.x - attacker.x) || (attacker.leftSide ? 1 : -1);
+        t.knockbackVelocity = pushDir * 65 * sim._shieldRecoil(t);
+        t.knockbackTimer = 0.2;
+        t.knockbackRecovery = 0.6;
+      }
+    }
+  }
   if (t.protectionTimer > 0 && t.protectionHp > 0) {
     const absorbed = Math.min(dmg, t.protectionHp);
     t.protectionHp -= absorbed;
@@ -625,6 +816,10 @@ export function damageCastle(sim, fromLeft, damage, creditAttack = true) {
       }
     }
     sim._addPopup(x, y - 22.0, '堡垒陷落');
+    const hero = sim.commanderState?.[side]?.hero;
+    if (hero && (hero.phase === 'entering' || (hero.phase === 'active' && hero.alive && hero.hp > 0))) {
+      sim._showBanner(`${side === 0 ? '蓝方' : '红方'}堡垒陷落！主帅背水一战！`, 2.8);
+    }
     sim._emit('castle_hit', { side, fromLeft, damage: dmg, hp: 0, destroyed: true, x, y });
     sim._emit('explosion', { x, y, radius: 28 });
   } else if (sim.sfxHitCd <= 0.0) {
@@ -771,20 +966,62 @@ export function castMageAttack(sim, mage, target, opponents) {
     const isAoe = wc.aoeElements.includes(elem);
     const baseDmg = wc.baseDamage ?? 14;
     const castInterval = wc.attackInterval ?? 1.5;
+    const masteryBonus = getRoleMasteryBonus(mage.role, getUnitRoleLevel(mage));
+    const mageLv = getUnitRoleLevel(mage);
+    const dmgMult = masteryBonus.damageMult ?? 1;
+    const aoeRadius = wc.aoeRadius * (masteryBonus.aoeRadiusMult ?? 1);
     mage.attackFlash = 0.24;
     mage.reloadTimer = castInterval;
     if (!isAoe) {
-      const dmg = Math.max(1, Math.round(baseDmg * wc.singleMult));
+      const dmg = Math.max(1, Math.round(baseDmg * wc.singleMult * dmgMult));
       sim._damageUnit(target, dmg, mage.leftSide, true, false, false, true, mage);
+      if (mageLv >= 3 && target.alive) {
+        if (target.burnTicks === 0) target.burnTickTimer = 1.0;
+        target.burnTicks = Math.max(target.burnTicks, 2);
+      }
     } else {
-      const dmg = Math.max(1, Math.round(baseDmg * wc.aoeMult));
+      const dmg = Math.max(1, Math.round(baseDmg * wc.aoeMult * dmgMult));
       let hits = 0;
       for (let i = 0; i < opponents.length && hits < wc.aoeMaxTargets; i++) {
         const opp = opponents[i];
         if (!opp.alive || opp.garrisonSlot >= 0) continue;
-        if (Math.abs(opp.x - target.x) <= wc.aoeRadius) {
+        if (Math.abs(opp.x - target.x) <= aoeRadius) {
           sim._damageUnit(opp, dmg, mage.leftSide, true, false, false, true, mage);
+          if (mageLv >= 3 && opp.alive) {
+            if (opp.burnTicks === 0) opp.burnTickTimer = 1.0;
+            opp.burnTicks = Math.max(opp.burnTicks, 2);
+          }
           hits++;
+        }
+      }
+    }
+    // Warlock Lv.3 elite skill: 奥术连锁 — every 3rd cast triggers chain explosion
+    if (mageLv >= 3 && !sim._inEliteProc) {
+      mage._masteryCastCount = (mage._masteryCastCount || 0) + 1;
+      if (mage._masteryCastCount % 3 === 0) {
+        const chainDmg = Math.max(1, Math.round(baseDmg * wc.singleMult * dmgMult * 0.45));
+        let chained = 0;
+        sim._inEliteProc = true;
+        try {
+          for (let i = 0; i < opponents.length && chained < 3; i++) {
+            const opp = opponents[i];
+            if (!opp.alive || opp === target || opp.garrisonSlot >= 0) continue;
+            if (Math.abs(opp.x - target.x) <= 40) {
+              sim._damageUnit(opp, chainDmg, mage.leftSide, true, false, false, true, mage);
+              if (opp.alive) {
+                if (opp.burnTicks === 0) opp.burnTickTimer = 1.0;
+                opp.burnTicks = Math.max(opp.burnTicks, 2);
+              }
+              chained++;
+            }
+          }
+        } finally {
+          sim._inEliteProc = false;
+        }
+        if (chained > 0) {
+          sim._addPopup(x, y - 22.0, '连锁!');
+          sim._addParticles(x, y, 10);
+          sim._emit('element_impact', { element: elem, x, y, radius: 18 });
         }
       }
     }
@@ -819,7 +1056,37 @@ export function castMageAttack(sim, mage, target, opponents) {
   onBasicAttackHit(sim, mage, target, Math.max(0, previousHp - target.hp), { magic: true });
 
   const element = sim._resolveMagicElement(mage);
-  if (element === MagicElement.Fire && target.alive) {
+  const mageLv = getUnitRoleLevel(mage);
+  if (mageLv >= 3 && !sim._inEliteProc) {
+    mage._masteryCastCount = (mage._masteryCastCount || 0) + 1;
+    if (mage._masteryCastCount % 3 === 0) {
+      const chainDmg = Math.max(1, Math.round(damage * 0.45));
+      let chained = 0;
+      sim._inEliteProc = true;
+      try {
+        for (let i = 0; i < opponents.length && chained < 3; i++) {
+          const opp = opponents[i];
+          if (!opp.alive || opp === target || opp.garrisonSlot >= 0) continue;
+          if (Math.abs(opp.x - x) <= 40) {
+            sim._damageUnit(opp, chainDmg, mage.leftSide, true, false, false, true, mage);
+            if (opp.alive) {
+              if (opp.burnTicks === 0) opp.burnTickTimer = 1.0;
+              opp.burnTicks = Math.max(opp.burnTicks, 2);
+            }
+            chained++;
+          }
+        }
+      } finally {
+        sim._inEliteProc = false;
+      }
+      if (chained > 0) {
+        sim._addPopup(x, y - 22.0, '连锁!');
+        sim._addParticles(x, y, 10);
+        sim._emit('element_impact', { element, x, y, radius: 18 });
+      }
+    }
+  }
+  if ((element === MagicElement.Fire || mageLv >= 3) && target.alive) {
     if (target.burnTicks === 0) target.burnTickTimer = 1.0;
     target.burnTicks = Math.max(target.burnTicks, 2);
   } else if (element === MagicElement.Poison) {
@@ -831,6 +1098,7 @@ export function castMageAttack(sim, mage, target, opponents) {
       if (++nearby === 2) break;
     }
     sim._addPopup(x, y - 16.0, '中毒');
+    sim._emit('poison_apply', { x, y });
   } else if (element === MagicElement.Ice && target.alive) {
     sim._applyIceHit(target);
   } else if (element === MagicElement.Earth && target.alive) {
@@ -875,18 +1143,25 @@ export function updatePriestUnit(sim, p, team, _side, dt) {
   p._bPriestRangeCd = Math.max(0, (p._bPriestRangeCd || 0) - dt);
   if (p.reloadTimer > 0) return;
 
+  const priestBonus = getRoleMasteryBonus(p.role, getUnitRoleLevel(p));
+  const supportRange = pc.supportRange * (priestBonus.supportRangeMult ?? 1);
+  const maxTargets = pc.maxBuffTargets + (priestBonus.extraBuffTargets ?? 0);
+
   const allies = [];
+  const myHero = getActiveHero(sim, _side);
+  const heroInRange = Boolean(myHero && myHero.alive && Math.abs(myHero.x - p.x) <= supportRange);
+  if (heroInRange) allies.push(myHero);
   for (let j = 0; j < TEAM_SIZE; j++) {
     const ally = team[j];
     if (!ally.alive || ally.garrisonSlot >= 0 || ally === p) continue;
-    if (Math.abs(ally.x - p.x) <= pc.supportRange) allies.push(ally);
+    if (Math.abs(ally.x - p.x) <= supportRange) allies.push(ally);
   }
   if (allies.length === 0) return;
 
   if (p.cleanseCooldown <= 0) {
     const debuffed = allies.filter((a) => sim._hasDebuff && sim._hasDebuff(a));
     if (debuffed.length > 0) {
-      const count = Math.min(pc.maxBuffTargets, debuffed.length);
+      const count = Math.min(maxTargets, debuffed.length);
       for (let i = 0; i < count; i++) sim._cleanseUnit(debuffed[i]);
       p.cleanseCooldown = pc.cleanseCooldown;
       p.reloadTimer = pc.attackInterval;
@@ -895,14 +1170,40 @@ export function updatePriestUnit(sim, p, team, _side, dt) {
   }
   if (p.healCooldown <= 0) {
     let wounded = null;
-    for (const ally of allies) {
-      if (ally.healLockout > 0 || ally.hp >= ally.maxHp * 0.85) continue;
-      if (!wounded || ally.hp / ally.maxHp < wounded.hp / wounded.maxHp) wounded = ally;
+    if (heroInRange && (myHero.healLockout || 0) <= 0 && myHero.hp < myHero.maxHp * 0.92) {
+      wounded = myHero;
+    } else {
+      for (const ally of allies) {
+        if ((ally.healLockout || 0) > 0 || ally.hp >= ally.maxHp * 0.85) continue;
+        if (!wounded || ally.hp / ally.maxHp < wounded.hp / wounded.maxHp) wounded = ally;
+      }
     }
     if (wounded) {
       sim._healUnit(wounded, pc.healAmount, p);
       wounded.healLockout = pc.healLockout;
       wounded.healFlash = 0.4;
+      // Priest Lv.3 elite skill: 净愈圣光波 — splash heal 45% + cleanse up to 2 nearby allies
+      if (getUnitRoleLevel(p) >= 3 && !sim._inEliteProc) {
+        const waveHeal = Math.max(1, Math.round(pc.healAmount * 0.45));
+        let splashed = 0;
+        sim._inEliteProc = true;
+        try {
+          for (const ally of allies) {
+            if (splashed >= 2) break;
+            if (ally === wounded) continue;
+            if (Math.abs(ally.x - wounded.x) > 52) continue;
+            const needsCleanse = sim._hasDebuff && sim._hasDebuff(ally);
+            if (ally.hp >= ally.maxHp && !needsCleanse) continue;
+            sim._healUnit(ally, waveHeal, p);
+            ally.healFlash = 0.4;
+            if (needsCleanse) sim._cleanseUnit(ally);
+            splashed++;
+          }
+        } finally {
+          sim._inEliteProc = false;
+        }
+        if (splashed > 0) sim._addPopup(wounded.x, sim._hitY(wounded) - 22.0, '圣光波!');
+      }
       p.healCooldown = pc.healCooldown;
       p.reloadTimer = pc.attackInterval;
       return;
@@ -911,7 +1212,7 @@ export function updatePriestUnit(sim, p, team, _side, dt) {
   if (p._bPriestAtkCd <= 0) {
     let buffed = 0;
     for (const ally of allies) {
-      if (buffed >= pc.maxBuffTargets) break;
+      if (buffed >= maxTargets) break;
       ally._bAtkBuffTimer = Math.max(ally._bAtkBuffTimer || 0, pc.atkSpdDuration);
       buffed++;
     }
@@ -924,7 +1225,7 @@ export function updatePriestUnit(sim, p, team, _side, dt) {
   if (p._bPriestMoveCd <= 0) {
     let buffed = 0;
     for (const ally of allies) {
-      if (buffed >= pc.maxBuffTargets) break;
+      if (buffed >= maxTargets) break;
       ally._bMoveBuffTimer = Math.max(ally._bMoveBuffTimer || 0, pc.moveSpdDuration);
       buffed++;
     }
@@ -937,7 +1238,7 @@ export function updatePriestUnit(sim, p, team, _side, dt) {
   if (p._bPriestRangeCd <= 0) {
     let buffed = 0;
     for (const ally of allies) {
-      if (buffed >= pc.maxBuffTargets) break;
+      if (buffed >= maxTargets) break;
       ally._bRangeBuffTimer = Math.max(ally._bRangeBuffTimer || 0, pc.rangeDuration);
       buffed++;
     }

@@ -19,6 +19,29 @@ const BALANCE_WORKER_MODULES = [
     'commander-runtime.js' => __DIR__ . '/../src/commander-runtime.js',
     'commander-ai.js' => __DIR__ . '/../src/commander-ai.js',
     'simulation.js' => __DIR__ . '/../src/simulation.js',
+    'simulation/combat.js' => __DIR__ . '/../src/simulation/combat.js',
+    'simulation/dragon.js' => __DIR__ . '/../src/simulation/dragon.js',
+    'simulation/economy.js' => __DIR__ . '/../src/simulation/economy.js',
+    'simulation/projectiles.js' => __DIR__ . '/../src/simulation/projectiles.js',
+    'simulation/state.js' => __DIR__ . '/../src/simulation/state.js',
+    'simulation/strategies.js' => __DIR__ . '/../src/simulation/strategies.js',
+    'simulation/terrain.js' => __DIR__ . '/../src/simulation/terrain.js',
+    'simulation/units.js' => __DIR__ . '/../src/simulation/units.js',
+    'simulation/weather.js' => __DIR__ . '/../src/simulation/weather.js',
+    'commanders/ai-formations.js' => __DIR__ . '/../src/commanders/ai-formations.js',
+    'commanders/ai-planner.js' => __DIR__ . '/../src/commanders/ai-planner.js',
+    'commanders/ai-profiles-arcane.js' => __DIR__ . '/../src/commanders/ai-profiles-arcane.js',
+    'commanders/ai-profiles-martial.js' => __DIR__ . '/../src/commanders/ai-profiles-martial.js',
+    'commanders/ai-snapshot.js' => __DIR__ . '/../src/commanders/ai-snapshot.js',
+    'commanders/hero-ai.js' => __DIR__ . '/../src/commanders/hero-ai.js',
+    'commanders/roster-arcane.js' => __DIR__ . '/../src/commanders/roster-arcane.js',
+    'commanders/roster-martial.js' => __DIR__ . '/../src/commanders/roster-martial.js',
+    'commanders/runtime-events.js' => __DIR__ . '/../src/commanders/runtime-events.js',
+    'commanders/runtime-helpers.js' => __DIR__ . '/../src/commanders/runtime-helpers.js',
+    'commanders/runtime-modifiers.js' => __DIR__ . '/../src/commanders/runtime-modifiers.js',
+    'commanders/runtime-skills.js' => __DIR__ . '/../src/commanders/runtime-skills.js',
+    'commanders/runtime-specs.js' => __DIR__ . '/../src/commanders/runtime-specs.js',
+    'commanders/svg.js' => __DIR__ . '/../src/commanders/svg.js',
     'sim-harness.js' => __DIR__ . '/sim-harness.js',
     'rework-config.js' => __DIR__ . '/rework-config.js',
     'balance-worker.js' => __DIR__ . '/balance-worker.js',
@@ -1161,16 +1184,26 @@ if (!defined('BALANCE_LAB_CLI')) {
             if (!isset(BALANCE_WORKER_MODULES[$file]) || !is_file(BALANCE_WORKER_MODULES[$file])) {
                 bl_json_response(['ok' => false, 'error' => 'Module not allowed'], 404);
             }
+            $currentReal = realpath(BALANCE_WORKER_MODULES[$file]);
+            $currentDir = $currentReal !== false ? dirname($currentReal) : dirname(BALANCE_WORKER_MODULES[$file]);
+            $byRealPath = [];
+            foreach (BALANCE_WORKER_MODULES as $key => $path) {
+                $rp = realpath($path);
+                if ($rp !== false) {
+                    $byRealPath[$rp] = [$key, $path];
+                }
+            }
             $code = (string)file_get_contents(BALANCE_WORKER_MODULES[$file]);
             $code = preg_replace_callback(
-                '/\bfrom\s+([\'"])(?:\.\/|\.\.\/src\/)([a-zA-Z0-9_-]+\.js)\1/',
-                static function (array $m): string {
-                    $name = $m[2];
-                    if (!isset(BALANCE_WORKER_MODULES[$name]) || !is_file(BALANCE_WORKER_MODULES[$name])) {
+                '/\bfrom\s+([\'"])(\.{1,2}\/[^\'"]+\.js)\1/',
+                static function (array $m) use ($currentDir, $byRealPath): string {
+                    $target = realpath($currentDir . '/' . $m[2]);
+                    if ($target === false || !isset($byRealPath[$target])) {
                         return $m[0];
                     }
-                    $mtime = (int)filemtime(BALANCE_WORKER_MODULES[$name]);
-                    return "from {$m[1]}./api.php?action=mod&f={$name}&v={$mtime}{$m[1]}";
+                    [$key, $path] = $byRealPath[$target];
+                    $mtime = (int)filemtime($path);
+                    return "from {$m[1]}./api.php?action=mod&f={$key}&v={$mtime}{$m[1]}";
                 },
                 $code
             ) ?? $code;

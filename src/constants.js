@@ -83,6 +83,237 @@ export const Role = Object.freeze({
 
 export const ROLE_COUNT = 7;
 
+export const ROLE_MASTERY_MAX_LEVEL = 3;
+export const ROLE_MASTERY_TITLES = Object.freeze(['新兵', '精锐', '传奇']);
+export const ROLE_MASTERY_COLORS = Object.freeze({ 1: '#94a3b8', 2: '#38bdf8', 3: '#fbbf24' });
+export const ROLE_MASTERY_REWARD_SP = Object.freeze([0, 8, 15]);
+export const ROLE_MASTERY_BUFF_SECONDS = Object.freeze([0, 0, 6]);
+
+export const ROLE_MASTERY_CONFIG = Object.freeze([
+  Object.freeze({
+    role: Role.Shield,
+    thresholds: Object.freeze([8, 20]),
+    rewardSp: ROLE_MASTERY_REWARD_SP,
+    buffSeconds: ROLE_MASTERY_BUFF_SECONDS,
+    capstoneZh: '震荡反击：全攻击格挡；每格挡 3 次释放震荡波击退并反弹近身敌军',
+    bonuses: Object.freeze([
+      Object.freeze({
+        hpMult: 1, damageMult: 1, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        recoilMult: 1, arrowBlockBonus: 0, blockAllAttacks: false, rewardSp: 0, buffSeconds: 0,
+        summaryZh: '基础属性',
+      }),
+      Object.freeze({
+        hpMult: 1.16, damageMult: 1.08, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        recoilMult: 0.75, arrowBlockBonus: 0.24, blockAllAttacks: false, rewardSp: 8, buffSeconds: 0,
+        summaryZh: '生命+16%、攻击+8%、箭矢格挡+24%、抗击退+25%',
+      }),
+      Object.freeze({
+        hpMult: 1.32, damageMult: 1.16, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        recoilMult: 0.50, arrowBlockBonus: 0.48, blockAllAttacks: true, rewardSp: 15, buffSeconds: 6,
+        capstoneZh: '震荡反击：全攻击格挡；每格挡 3 次释放震荡波击退并反弹近身敌军',
+        summaryZh: '生命+32%、攻击+16%、全攻击格挡+48%、抗击退+50%',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    role: Role.Cavalry,
+    thresholds: Object.freeze([6, 15]),
+    rewardSp: ROLE_MASTERY_REWARD_SP,
+    buffSeconds: ROLE_MASTERY_BUFF_SECONDS,
+    capstoneZh: '破阵穿凿：冲锋造成范围践踏击退；首冲强力击退',
+    bonuses: Object.freeze([
+      Object.freeze({
+        hpMult: 1, damageMult: 1, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        chargeDamageMult: 1, chargeMaxDist: 48, chargeKnockbackMult: 1, rewardSp: 0, buffSeconds: 0,
+        summaryZh: '基础属性',
+      }),
+      Object.freeze({
+        hpMult: 1.12, damageMult: 1.08, attackRateMult: 1, moveSpeedMult: 1.22, rangeMult: 1,
+        chargeDamageMult: 1.18, chargeMaxDist: 68, chargeKnockbackMult: 1.30, rewardSp: 8, buffSeconds: 0,
+        summaryZh: '生命+12%、攻击+8%、移速+22%、冲锋距+42%、冲锋伤+18%、击退+30%',
+      }),
+      Object.freeze({
+        hpMult: 1.24, damageMult: 1.16, attackRateMult: 1, moveSpeedMult: 1.45, rangeMult: 1,
+        chargeDamageMult: 1.35, chargeMaxDist: 92, chargeKnockbackMult: 1.65, rewardSp: 15, buffSeconds: 6,
+        capstoneZh: '破阵穿凿：冲锋造成范围践踏击退；首冲强力击退',
+        summaryZh: '生命+24%、攻击+16%、移速+45%、冲锋距+92%、冲锋伤+35%、击退+65%',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    role: Role.Bow,
+    thresholds: Object.freeze([10, 24]),
+    rewardSp: ROLE_MASTERY_REWARD_SP,
+    buffSeconds: ROLE_MASTERY_BUFF_SECONDS,
+    capstoneZh: '穿云连珠：每第 5 箭伤害 +55% 并贯穿后方 1 名敌军(70%)',
+    bonuses: Object.freeze([
+      Object.freeze({
+        hpMult: 1, damageMult: 1, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        rewardSp: 0, buffSeconds: 0,
+        summaryZh: '基础属性',
+      }),
+      Object.freeze({
+        hpMult: 1.08, damageMult: 1.06, attackRateMult: 1.24, moveSpeedMult: 1, rangeMult: 1.18,
+        rewardSp: 8, buffSeconds: 0,
+        summaryZh: '生命+8%、攻击+6%、射速+24%、射程+18%',
+      }),
+      Object.freeze({
+        hpMult: 1.16, damageMult: 1.12, attackRateMult: 1.52, moveSpeedMult: 1, rangeMult: 1.38,
+        rewardSp: 15, buffSeconds: 6,
+        capstoneZh: '穿云连珠：每第 5 箭伤害 +55% 并贯穿后方 1 名敌军(70%)',
+        summaryZh: '生命+16%、攻击+12%、射速+52%、射程+38%',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    role: Role.Warlock,
+    thresholds: Object.freeze([5, 12]),
+    rewardSp: ROLE_MASTERY_REWARD_SP,
+    buffSeconds: ROLE_MASTERY_BUFF_SECONDS,
+    capstoneZh: '奥术连锁：每第 3 次施法引爆连锁波(最多 3 敌 45% 伤+灼烧)',
+    bonuses: Object.freeze([
+      Object.freeze({
+        hpMult: 1, damageMult: 1, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        aoeRadiusMult: 1, rewardSp: 0, buffSeconds: 0,
+        summaryZh: '基础属性',
+      }),
+      Object.freeze({
+        hpMult: 1.10, damageMult: 1.06, attackRateMult: 1.25, moveSpeedMult: 1, rangeMult: 1.10,
+        aoeRadiusMult: 1.10, rewardSp: 8, buffSeconds: 0,
+        summaryZh: '生命+10%、魔伤+6%、施法+25%、射程+10%、AoE范围+10%',
+      }),
+      Object.freeze({
+        hpMult: 1.20, damageMult: 1.12, attackRateMult: 1.55, moveSpeedMult: 1, rangeMult: 1.20,
+        aoeRadiusMult: 1.20, rewardSp: 15, buffSeconds: 6,
+        capstoneZh: '奥术连锁：每第 3 次施法引爆连锁波(最多 3 敌 45% 伤+灼烧)',
+        summaryZh: '生命+20%、魔伤+12%、施法+55%、射程+20%、AoE范围+20%',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    role: Role.DragonRider,
+    thresholds: Object.freeze([3, 7]),
+    rewardSp: ROLE_MASTERY_REWARD_SP,
+    buffSeconds: ROLE_MASTERY_BUFF_SECONDS,
+    capstoneZh: '烈焰风暴：龙息附加 +35% 爆燃、3 秒灼烧并小幅击退',
+    bonuses: Object.freeze([
+      Object.freeze({
+        hpMult: 1, damageMult: 1, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        breathRadiusMult: 1, rewardSp: 0, buffSeconds: 0,
+        summaryZh: '基础属性',
+      }),
+      Object.freeze({
+        hpMult: 1.16, damageMult: 1.10, attackRateMult: 1.15, moveSpeedMult: 1.16, rangeMult: 1,
+        breathRadiusMult: 1.20, rewardSp: 8, buffSeconds: 0,
+        summaryZh: '生命+16%、攻击+10%、攻速+15%、移速+16%、龙息范围+20%',
+      }),
+      Object.freeze({
+        hpMult: 1.34, damageMult: 1.22, attackRateMult: 1.32, moveSpeedMult: 1.34, rangeMult: 1,
+        breathRadiusMult: 1.45, rewardSp: 15, buffSeconds: 6,
+        capstoneZh: '烈焰风暴：龙息附加 +35% 爆燃、3 秒灼烧并小幅击退',
+        summaryZh: '生命+34%、攻击+22%、攻速+32%、移速+34%、龙息范围+45%',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    role: Role.Infantry,
+    thresholds: Object.freeze([12, 30]),
+    rewardSp: ROLE_MASTERY_REWARD_SP,
+    buffSeconds: ROLE_MASTERY_BUFF_SECONDS,
+    capstoneZh: '浴血连斩：25% 概率额外横扫(55%)；击杀回复 12% 生命',
+    bonuses: Object.freeze([
+      Object.freeze({
+        hpMult: 1, damageMult: 1, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        rewardSp: 0, buffSeconds: 0,
+        summaryZh: '基础属性',
+      }),
+      Object.freeze({
+        hpMult: 1.18, damageMult: 1.10, attackRateMult: 1.22, moveSpeedMult: 1.15, rangeMult: 1,
+        rewardSp: 8, buffSeconds: 0,
+        summaryZh: '生命+18%、攻击+10%、攻速+22%、移速+15%',
+      }),
+      Object.freeze({
+        hpMult: 1.40, damageMult: 1.22, attackRateMult: 1.45, moveSpeedMult: 1.30, rangeMult: 1,
+        rewardSp: 15, buffSeconds: 6,
+        capstoneZh: '浴血连斩：25% 概率额外横扫(55%)；击杀回复 12% 生命',
+        summaryZh: '生命+40%、攻击+22%、攻速+45%、移速+30%',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    role: Role.Priest,
+    thresholds: Object.freeze([6, 14]),
+    rewardSp: ROLE_MASTERY_REWARD_SP,
+    buffSeconds: ROLE_MASTERY_BUFF_SECONDS,
+    capstoneZh: '净愈圣光波：治疗扩散至附近 2 名友军(45%)并净化',
+    bonuses: Object.freeze([
+      Object.freeze({
+        hpMult: 1, damageMult: 1, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1,
+        healMult: 1, supportRangeMult: 1, extraBuffTargets: 0, rewardSp: 0, buffSeconds: 0,
+        summaryZh: '基础属性',
+      }),
+      Object.freeze({
+        hpMult: 1.14, damageMult: 1, attackRateMult: 1.14, moveSpeedMult: 1, rangeMult: 1,
+        healMult: 1.18, supportRangeMult: 1.35, extraBuffTargets: 0, rewardSp: 8, buffSeconds: 0,
+        summaryZh: '生命+14%、治疗+18%、施法+14%、施法范围+35%',
+      }),
+      Object.freeze({
+        hpMult: 1.28, damageMult: 1, attackRateMult: 1.28, moveSpeedMult: 1, rangeMult: 1,
+        healMult: 1.38, supportRangeMult: 1.75, extraBuffTargets: 1, rewardSp: 15, buffSeconds: 6,
+        capstoneZh: '净愈圣光波：治疗扩散至附近 2 名友军(45%)并净化',
+        summaryZh: '生命+28%、治疗+38%、施法+28%、施法范围+75%、增益目标+1',
+      }),
+    ]),
+  }),
+]);
+
+export function getRoleMasteryLevel(role, producedCount) {
+  const cfg = ROLE_MASTERY_CONFIG[role];
+  if (!cfg) return 1;
+  const produced = Math.max(0, Math.trunc(Number(producedCount) || 0));
+  if (produced >= cfg.thresholds[1]) return 3;
+  if (produced >= cfg.thresholds[0]) return 2;
+  return 1;
+}
+
+export function getRoleMasteryBonus(role, level) {
+  const cfg = ROLE_MASTERY_CONFIG[role];
+  if (!cfg) {
+    return { hpMult: 1, damageMult: 1, attackRateMult: 1, moveSpeedMult: 1, rangeMult: 1, rewardSp: 0, buffSeconds: 0, summaryZh: '基础属性' };
+  }
+  const lv = Math.max(1, Math.min(ROLE_MASTERY_MAX_LEVEL, Math.trunc(Number(level) || 1)));
+  return cfg.bonuses[lv - 1];
+}
+
+export function getRoleMasteryProgress(role, producedCount) {
+  const cfg = ROLE_MASTERY_CONFIG[role] || ROLE_MASTERY_CONFIG[0];
+  const produced = Math.max(0, Math.trunc(Number(producedCount) || 0));
+  const level = getRoleMasteryLevel(cfg.role, produced);
+  const isMax = level >= ROLE_MASTERY_MAX_LEVEL;
+  const prevThreshold = level === 1 ? 0 : cfg.thresholds[level - 2];
+  const nextThreshold = isMax ? cfg.thresholds[1] : cfg.thresholds[level - 1];
+  const span = Math.max(1, nextThreshold - prevThreshold);
+  const remaining = isMax ? 0 : Math.max(0, nextThreshold - produced);
+  const progress = isMax ? 1 : Math.max(0, Math.min(1, (produced - prevThreshold) / span));
+  return {
+    role: cfg.role,
+    level,
+    title: ROLE_MASTERY_TITLES[level - 1],
+    produced,
+    prevThreshold,
+    nextThreshold,
+    remaining,
+    progress,
+    isMax,
+    thresholds: cfg.thresholds,
+    rewardSp: cfg.rewardSp,
+    buffSeconds: cfg.buffSeconds,
+    capstoneZh: cfg.capstoneZh,
+    bonus: cfg.bonuses[level - 1],
+    nextBonus: isMax ? null : cfg.bonuses[level],
+  };
+}
+
 export const ROLE_META = Object.freeze([
   Object.freeze({
     id: Role.Shield,
@@ -383,10 +614,12 @@ export const Strategy = Object.freeze({
   Stakes: 21,
   DragonHarpoon: 22,
   FireWall: 23,
-  Count: 24,
+  EarthShift: 24,
+  SkyPunish: 25,
+  Count: 26,
 });
 
-export const STRATEGY_COUNT = 24;
+export const STRATEGY_COUNT = 26;
 
 export const STRATEGY_META = Object.freeze([
   Object.freeze({
@@ -604,6 +837,24 @@ export const STRATEGY_META = Object.freeze([
     cost: 35,
     duration: 5,
     desc: '中场燃起一道火墙，敌军地面部队穿越时持续受伤并灼烧',
+  }),
+  Object.freeze({
+    id: Strategy.EarthShift,
+    key: 'EarthShift',
+    nameZh: '地动',
+    nameEn: 'Earth Shift',
+    cost: 35,
+    duration: 0,
+    desc: '大地翻涌：己方阵地抬升为高地，中场塌陷成深谷，敌军需下谷再爬坡，移速降低且弓手射程受限',
+  }),
+  Object.freeze({
+    id: Strategy.SkyPunish,
+    key: 'SkyPunish',
+    nameZh: '天罚',
+    nameEn: 'Sky Punishment',
+    cost: 40,
+    duration: 0,
+    desc: '从天空降下 6 颗陨石随机砸向敌方阵地，爆炸伤敌并附带 5 秒燃烧',
   }),
 ]);
 

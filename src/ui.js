@@ -1,13 +1,18 @@
 import {
+  ROLE_MASTERY_COLORS,
+  ROLE_MASTERY_CONFIG,
   RunState,
   WeatherKind,
 } from './constants.js';
+import { createIcon, ROLE_ICONS } from './icons.js';
 import { COMMANDERS, renderCommanderAvatarSvg } from './commanders.js';
 import { CommanderAvatarRenderer3D } from './commander-avatars3d.js';
 import {
   buildStrategyTooltip,
   COMMANDER_BY_ID,
   el,
+  formatMasteryReward,
+  getRoleMasteryFullName,
   hideStrategyTooltip,
   pulseNode,
   RECRUIT_HOTKEYS,
@@ -21,6 +26,7 @@ import {
   showCommanderPassiveTooltip,
   showCommanderProfileTooltip,
   showCommanderSkillTooltip,
+  showRoleMasteryTooltip,
   showStrategyTooltip,
   STRATEGY_HOTKEYS,
   WEATHER_LABELS,
@@ -55,6 +61,7 @@ import {
   updateMenuState,
   updateRoundOverlay,
 } from './ui/overlays.js';
+import { createCommanderCodex } from './ui/codex.js';
 
 export { RECRUIT_HOTKEYS, ROLE_BADGES, STRATEGY_HOTKEYS };
 
@@ -90,6 +97,12 @@ export class GameUI {
     this._sfCards = [];
     this._lastCommanderSkillId = '';
     this._lastCommanderSkillStatus = null;
+    this._promoQueue = [];
+    this._promoActive = false;
+    this._promoTimer = null;
+    this._promoFadeTimer = null;
+    this._recentPromotions = [];
+    this._promoGeneration = null;
     this._build();
   }
 
@@ -100,12 +113,14 @@ export class GameUI {
     const tooltip = buildStrategyTooltip();
     const hudCtx = {
       onRecruitUnit: (role) => this.handlers.onRecruitUnit?.(role),
+      onOpenCommanderProfile: (cmdId) => this.openCommanderProfile(cmdId),
       getTooltip: () => this.refs.strategyTooltip,
       hideTooltip: () => this._hideStrategyTooltip(),
       showPassiveTooltip: (cmd, hud, anchor) => this._showCommanderPassiveTooltip(cmd, hud, anchor),
       showProfileTooltip: (cmd, anchor) => this._showCommanderProfileTooltip(cmd, anchor),
       showFormationTooltip: (cmd, form, hud, anchor) => this._showCommanderFormationTooltip(cmd, form, hud, anchor),
       showSkillTooltip: (cmd, status, anchor, inspect) => this._showCommanderSkillTooltip(cmd, status, anchor, inspect),
+      showRoleMasteryTooltip: (side, role, anchor, preferBelow) => this._showRoleMasteryTooltip(side, role, anchor, preferBelow),
     };
     const topHud = buildTopHud(hudCtx);
 
@@ -113,6 +128,7 @@ export class GameUI {
       handlers: this.handlers,
       onToggleTactics: () => this.setTacticsExpanded(!this._tacticsExpanded),
       onOpenMenu: () => this.openMenu(),
+      onOpenCodex: () => this.openCodex(),
       onSelectTacticalTab: (id) => {
         const active = this._tacticsExpanded && (
           this._isDualManualTab() ? (id === 'strategy' || id === 'recruit') : this._tacticsTab === id
@@ -124,6 +140,7 @@ export class GameUI {
         if (cmd) this._showCommanderSkillTooltip(cmd, this._lastCommanderSkillStatus, anchor);
       },
       showStrategyTooltip: (meta, card) => this._showStrategyTooltip(meta, card),
+      showRoleMasteryTooltip: (side, role, anchor, preferBelow) => this._showRoleMasteryTooltip(side, role, anchor, preferBelow),
       hideTooltip: () => this._hideStrategyTooltip(),
     };
     const dock = buildBottomDock(dockCtx);
@@ -143,13 +160,23 @@ export class GameUI {
       onTogglePause: () => this.handlers.onTogglePause?.(),
       onReset: () => this.handlers.onReset?.(),
       onOpenMenu: () => this.openMenu(),
+      onOpenCodex: () => this.openCodex(),
     });
     const round = buildRoundOverlay(this.handlers);
-    const title = buildTitleOverlay(this.handlers);
-    const menu = buildMenu(dock.menuControls, this.handlers, () => this.closeMenu());
+    const title = buildTitleOverlay({
+      ...this.handlers,
+      onOpenCodex: () => this.openCodex(),
+    });
+    const menu = buildMenu(dock.menuControls, this.handlers, () => this.closeMenu(), () => this.openCodex());
     const notice = el('div', 'hud-notice hidden');
     notice.setAttribute('role', 'status');
     const matchup = buildMatchup();
+
+    const codexDialog = el('dialog', 'codex-root codex-dialog');
+    codexDialog.setAttribute('aria-label', '统帅图鉴');
+    const codexProfileDialog = el('dialog', 'codex-root commander-profile');
+    codexProfileDialog.id = 'ingame-commander-profile';
+    codexProfileDialog.setAttribute('aria-label', '统帅档案');
 
     this.container.append(
       topHud.top,
@@ -160,9 +187,38 @@ export class GameUI {
       matchup.root,
       title.titleOverlay,
       menu.dialog,
+      codexDialog,
+      codexProfileDialog,
       notice,
       dock.refs.restoreHudBtn,
     );
+
+    this._codex = createCommanderCodex({
+      mode: 'modal',
+      gridDialog: codexDialog,
+      profileDialog: codexProfileDialog,
+      getAvatarRenderer: () => this._getPortraitRenderer(),
+      getAvatarStartOptions: () => ({ frameInterval: 1000 / 30, reducedMotion: this._reduceMotion }),
+      getActiveSides: () => ({
+        leftId: this._sfPlayerId,
+        rightId: this._sfEnemyId,
+        leftName: COMMANDER_BY_ID.get(this._sfPlayerId)?.name || '左席',
+        rightName: COMMANDER_BY_ID.get(this._sfEnemyId)?.name || '右席',
+      }),
+      isTitleOpen: () => this.isTitleOpen(),
+      onSelectSide: (id, side) => {
+        const res = side === 0
+          ? this.handlers.onSetPlayerCommander?.(id)
+          : this.handlers.onSetEnemyCommander?.(id);
+        if (res === false) {
+          this._codex?.showInlineNotice('两席不能使用同一位统帅');
+          return false;
+        }
+        return true;
+      },
+      onStartWithCommander: (id) => this.handlers.onStartWithCommander?.(id),
+      syncHash: false,
+    });
 
     this.commanderSkillCard = dock.refs.commanderSkillCard;
     this.refs = {
@@ -176,6 +232,13 @@ export class GameUI {
       leftTrainingCards: topHud.teams[0].training.cards,
       fpsBadge: topHud.fpsBadge,
       banner: topHud.banner,
+      masteryPromoBanner: topHud.masteryPromoBanner,
+      masteryLogWrap: topHud.masteryLogWrap,
+      masteryLogChip: topHud.masteryLogChip,
+      masteryLogCount: topHud.masteryLogCount,
+      masteryLogPopover: topHud.masteryLogPopover,
+      masteryLogList: topHud.masteryLogList,
+      masteryToastStack: topHud.masteryToastStack,
       titleOverlay: title.titleOverlay,
       titleStartBtn: title.titleStartBtn,
       titleAudioCheck: title.titleAudioCheck,
@@ -185,10 +248,21 @@ export class GameUI {
       pauseOverlay,
     };
     this.setTacticalTab('strategy', false);
+
+    topHud.masteryLogChip?.addEventListener('click', () => {
+      const pop = this.refs.masteryLogPopover;
+      if (!pop) return;
+      const open = pop.classList.toggle('hidden') === false;
+      topHud.masteryLogChip.setAttribute('aria-expanded', String(open));
+    });
   }
 
   _showStrategyTooltip(meta, cardEl) {
     showStrategyTooltip(this.refs, meta, cardEl);
+  }
+
+  _showRoleMasteryTooltip(side, role, anchorEl, preferBelow = false) {
+    showRoleMasteryTooltip(this.refs, side, role, this._lastSim, anchorEl, preferBelow);
   }
 
   _showCommanderProfileTooltip(cmd, anchorEl) {
@@ -223,6 +297,16 @@ export class GameUI {
     return syncSfSelect(this);
   }
 
+  _getPortraitRenderer() {
+    if (this._portraitRenderer !== undefined) return this._portraitRenderer;
+    try {
+      this._portraitRenderer = new CommanderAvatarRenderer3D();
+    } catch {
+      this._portraitRenderer = null;
+    }
+    return this._portraitRenderer;
+  }
+
   _renderCommanderPortrait(container, commander, { headshot = false, size = 168 } = {}) {
     const previous = container.querySelector('canvas');
     if (previous) this._portraitRenderer?.detachCardCanvas(previous);
@@ -232,8 +316,8 @@ export class GameUI {
     }
 
     try {
-      if (this._portraitRenderer === undefined) this._portraitRenderer = new CommanderAvatarRenderer3D();
-      if (this._portraitRenderer) {
+      const renderer = this._getPortraitRenderer();
+      if (renderer) {
         const canvas = el('canvas', 'commander-portrait-canvas');
         canvas.width = size;
         canvas.height = size;
@@ -241,11 +325,11 @@ export class GameUI {
         canvas.setAttribute('aria-label', `${commander.fullName}的 3D 形象`);
         container.replaceChildren(canvas);
         if (headshot) {
-          if (this._portraitRenderer.attachCardCanvas(canvas, commander, { headshot })) {
-            this._portraitRenderer.start({ frameInterval: 1000 / 30, reducedMotion: this._reduceMotion });
+          if (renderer.attachCardCanvas(canvas, commander, { headshot })) {
+            renderer.start({ frameInterval: 1000 / 30, reducedMotion: this._reduceMotion });
             return;
           }
-        } else if (this._portraitRenderer.drawPortrait(canvas, commander)) {
+        } else if (renderer.drawPortrait(canvas, commander)) {
           return;
         }
       }
@@ -260,15 +344,15 @@ export class GameUI {
   _attachMatchupPortrait(canvas, commander, side) {
     let attached = false;
     try {
-      if (this._portraitRenderer === undefined) this._portraitRenderer = new CommanderAvatarRenderer3D();
-      if (this._portraitRenderer) {
-        this._portraitRenderer.detachCardCanvas(canvas);
-        attached = this._portraitRenderer.attachCardCanvas(canvas, commander, {
+      const renderer = this._getPortraitRenderer();
+      if (renderer) {
+        renderer.detachCardCanvas(canvas);
+        attached = renderer.attachCardCanvas(canvas, commander, {
           headshot: false,
           facing: side === 0 ? 1 : -1,
         });
         if (attached) {
-          this._portraitRenderer.start({ frameInterval: 1000 / 30, reducedMotion: this._reduceMotion });
+          renderer.start({ frameInterval: 1000 / 30, reducedMotion: this._reduceMotion });
         }
       }
     } catch {
@@ -285,9 +369,9 @@ export class GameUI {
     for (const entry of matchup.rosterTiles.values()) {
       let drawn = false;
       try {
-        if (this._portraitRenderer === undefined) this._portraitRenderer = new CommanderAvatarRenderer3D();
-        if (this._portraitRenderer) {
-          drawn = this._portraitRenderer.drawPortrait(entry.canvas, entry.cmd, { headshot: true });
+        const renderer = this._getPortraitRenderer();
+        if (renderer) {
+          drawn = renderer.drawPortrait(entry.canvas, entry.cmd, { headshot: true });
         }
       } catch {
         this._portraitRenderer?.dispose();
@@ -304,14 +388,36 @@ export class GameUI {
     }
   }
 
+  isCodexOpen() {
+    return Boolean(this._codex?.isOpen());
+  }
+
+  openCodex() {
+    this._hideStrategyTooltip();
+    if (this.refs.menu?.dialog.open) this.closeMenu();
+    this._codex?.openGrid();
+  }
+
+  openCommanderProfile(commanderId) {
+    if (!commanderId) return;
+    this._hideStrategyTooltip();
+    if (this.refs.menu?.dialog.open) this.closeMenu();
+    this._codex?.openProfile(commanderId);
+  }
+
+  closeCodex() {
+    this._codex?.closeAll();
+  }
+
   isMenuOpen() {
-    return Boolean(this.refs.menu?.dialog.open);
+    return Boolean(this.refs.menu?.dialog.open || this.isCodexOpen());
   }
 
   openMenu() {
     const menu = this.refs.menu;
     if (!menu || menu.dialog.open) return;
     this._hideStrategyTooltip();
+    this.closeCodex();
     if (typeof menu.dialog.showModal === 'function') menu.dialog.showModal();
     else menu.dialog.setAttribute('open', '');
     menu.close.focus();
@@ -368,6 +474,159 @@ export class GameUI {
 
   showUnitSoul(side, role, generation) {
     showHudUnitSoul(this._reduceMotion, this.isTitleOpen(), this.refs.teams, side, role, generation);
+  }
+
+  _resetMasteryNotifications() {
+    clearTimeout(this._promoTimer);
+    clearTimeout(this._promoFadeTimer);
+    this._promoQueue = [];
+    this._promoActive = false;
+    this._recentPromotions = [];
+    this.refs.masteryPromoBanner?.classList.add('hidden');
+    this.refs.masteryPromoBanner?.classList.remove('is-leaving', 'lv-2', 'lv-3');
+    this.refs.masteryLogWrap?.classList.add('hidden');
+    this.refs.masteryLogPopover?.classList.add('hidden');
+    this.refs.masteryLogChip?.setAttribute('aria-expanded', 'false');
+    if (this.refs.masteryLogCount) setText(this.refs.masteryLogCount, '0');
+    this.refs.masteryLogList?.replaceChildren();
+    this.refs.masteryToastStack?.replaceChildren();
+  }
+
+  _flashMasteryCard(elNode, lv, side = 0) {
+    if (!elNode) return;
+    const cls = lv >= 3 ? 'mastery-flash-lv3' : 'mastery-flash-lv2';
+    elNode.classList.remove('mastery-flash-lv2', 'mastery-flash-lv3', 'is-side-left', 'is-side-right');
+    void elNode.offsetWidth;
+    elNode.classList.add(cls, side === 1 ? 'is-side-right' : 'is-side-left');
+    setTimeout(() => elNode.classList.remove(cls, 'is-side-left', 'is-side-right'), 720);
+    const pulseColor = lv >= 3 ? (ROLE_MASTERY_COLORS[3] || '#fbbf24') : (side === 1 ? '#fb7185' : '#38bdf8');
+    pulseNode(this._reduceMotion, elNode, pulseColor, lv >= 3 ? 1.15 : 1.1);
+  }
+
+  _recordRecentPromotion(payload, lv, rewardText, capstoneZh) {
+    const side = payload.side === 1 ? 1 : 0;
+    const role = Number(payload.role);
+    this._recentPromotions.unshift({
+      side,
+      role,
+      roleNameZh: getRoleMasteryFullName(role),
+      lv,
+      title: payload.title || (lv >= 3 ? '传奇' : '精锐'),
+      summaryZh: payload.summaryZh || '',
+      rewardText,
+      capstoneZh,
+    });
+    if (this._recentPromotions.length > 8) this._recentPromotions.length = 8;
+
+    const { masteryLogWrap, masteryLogCount, masteryLogList } = this.refs;
+    if (!masteryLogWrap || !masteryLogList) return;
+    masteryLogWrap.classList.remove('hidden');
+    if (masteryLogCount) setText(masteryLogCount, String(this._recentPromotions.length));
+    const frag = document.createDocumentFragment();
+    for (const item of this._recentPromotions) {
+      const row = el('div', `mastery-log-item ${item.side === 0 ? 'is-left' : 'is-right'} lv-${item.lv}`);
+      row.append(
+        createIcon(ROLE_ICONS[item.role] || '', 'mc-icon mastery-log-item-icon'),
+        el('span', 'mastery-log-item-side', item.side === 0 ? '蓝' : '红'),
+        el('span', 'mastery-log-item-text', `${item.roleNameZh} Lv.${item.lv} ${item.title}`),
+      );
+      if (item.rewardText) {
+        row.appendChild(el('span', 'mastery-log-item-reward', item.rewardText));
+      }
+      frag.appendChild(row);
+    }
+    masteryLogList.replaceChildren(frag);
+  }
+
+  _drainPromotionQueue() {
+    if (this._promoActive || !this._promoQueue.length) return;
+    const banner = this.refs.masteryPromoBanner;
+    if (!banner) return;
+
+    const entry = this._promoQueue.shift();
+    this._promoActive = true;
+
+    const { role, side = 0, roleNameZh, lv, title, summaryZh, rewardText, capstoneZh } = entry;
+    const isRight = side === 1;
+    banner.replaceChildren();
+    banner.className = `mastery-promo-banner ${isRight ? 'is-right' : 'is-left'} lv-${lv}`;
+
+    const iconWrap = el('div', 'mastery-promo-icon-wrap');
+    iconWrap.appendChild(createIcon(ROLE_ICONS[role] || '', 'mc-icon mastery-promo-icon'));
+
+    const content = el('div', 'mastery-promo-content');
+    const sideName = isRight ? '红方' : '蓝方';
+    const kicker = el('div', 'mastery-promo-kicker', lv >= 3 ? `★ ${sideName}传奇晋升 ★` : `${sideName}精锐晋升`);
+    const heading = el('div', 'mastery-promo-title', `${roleNameZh}晋升 ${title} Lv.${lv}`);
+    const bonusEl = el('div', 'mastery-promo-summary', summaryZh || '兵种实力获得提升');
+    content.append(kicker, heading, bonusEl);
+
+    if (rewardText || capstoneZh) {
+      const perks = el('div', 'mastery-promo-perks');
+      if (rewardText) perks.appendChild(el('span', 'mastery-promo-reward', `奖励：${rewardText}`));
+      if (capstoneZh) perks.appendChild(el('span', 'mastery-promo-capstone', `绝技：${capstoneZh}`));
+      content.appendChild(perks);
+    }
+
+    const timerBar = el('div', 'mastery-promo-timer');
+    banner.append(iconWrap, content, timerBar);
+
+    const dismiss = () => {
+      clearTimeout(this._promoTimer);
+      clearTimeout(this._promoFadeTimer);
+      banner.classList.add('hidden');
+      banner.classList.remove('is-leaving');
+      this._promoActive = false;
+      this._drainPromotionQueue();
+    };
+    banner.onclick = dismiss;
+    this._promoFadeTimer = setTimeout(() => banner.classList.add('is-leaving'), 2680);
+    this._promoTimer = setTimeout(dismiss, 3000);
+  }
+
+  showRoleLevelUp(payload, sim) {
+    if (!payload || this._titleVisible) return;
+    if (sim) this._lastSim = sim;
+
+    const side = payload.side === 1 ? 1 : 0;
+    const lv = Math.max(2, Math.min(3, Number(payload.level) || 2));
+    const role = Number(payload.role);
+    const bonusCfg = ROLE_MASTERY_CONFIG?.[role]?.bonuses?.[lv - 1];
+    const rewardSp = payload.rewardSp ?? bonusCfg?.rewardSp ?? 0;
+    const buffSeconds = payload.buffSeconds ?? bonusCfg?.buffSeconds ?? 0;
+    const rewardText = formatMasteryReward(rewardSp, buffSeconds);
+    const capstoneZh = payload.capstoneZh ?? bonusCfg?.capstoneZh ?? '';
+    const title = payload.title || (lv >= 3 ? '传奇' : '精锐');
+    const roleNameZh = getRoleMasteryFullName(role);
+
+    // Record in persistent recent promotions chip
+    this._recordRecentPromotion(payload, lv, rewardText, capstoneZh);
+
+    // Flash and pulse matching top HUD training card and (for player side) recruit card
+    const cardEntry = this.refs.teams?.[side]?.training?.cards?.find((c) => c.role === role);
+    this._flashMasteryCard(cardEntry?.card, lv, side);
+    if (side === 0) {
+      const recruitEntry = this.recruitCards?.find((c) => c.role === role);
+      this._flashMasteryCard(recruitEntry?.card, lv, 0);
+    }
+
+    // Both blue (0) and red (1) sides show the large centered queued promotion banner (3s)
+    this._promoQueue.push({
+      role,
+      side,
+      roleNameZh,
+      lv,
+      title,
+      summaryZh: payload.summaryZh || bonusCfg?.summaryZh || '兵种实力获得提升',
+      rewardText,
+      capstoneZh,
+    });
+    this._drainPromotionQueue();
+    toast.addEventListener('pointerdown', () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(removeTimer);
+      toast.remove();
+    });
   }
 
   showMatchup(plan) {
@@ -446,6 +705,7 @@ export class GameUI {
       for (const option of this.refs.menu.enemyCmd.options) option.disabled = option.value === this._sfPlayerId;
     }
     this._syncSfSelect();
+    this._codex?.refreshActiveSides();
   }
 
   setCameraSpeed(level) {
@@ -646,6 +906,12 @@ export class GameUI {
     if (this._settingStates.get('setAutoAi') === enabled) return;
     this._settingStates.set('setAutoAi', enabled);
     this._autoAi = Boolean(enabled);
+    const speedScale = enabled ? 1 : 0.5;
+    for (const [s, btn] of this.speedButtons.entries()) {
+      const effective = s * speedScale;
+      setText(btn, `${effective}x`);
+      setTitle(btn, enabled ? `战斗速度 ${effective}x` : `手动模式已降速（实际 ${effective}x）`);
+    }
     const btn = this.refs.autoAiBtn;
     const aiLabel = enabled ? 'AI 自动' : '手动指挥';
     if (btn.firstChild?.nodeValue !== aiLabel) {
@@ -666,13 +932,17 @@ export class GameUI {
     }
     if (this.refs.leftTrainingRoot) {
       this.refs.leftTrainingRoot.classList.toggle('manual-mode', !enabled);
-      for (const entry of this.refs.leftTrainingCards) entry.card.disabled = enabled;
-      this.refs.leftTrainingRoot.classList.toggle('hud-interactive', !enabled);
+      for (const entry of this.refs.leftTrainingCards) {
+        entry.card.disabled = false;
+        entry.card.setAttribute('aria-disabled', enabled ? 'true' : 'false');
+      }
+      this.refs.leftTrainingRoot.classList.add('hud-interactive');
     }
   }
 
   update(sim, uiState = {}) {
     if (!sim) return;
+    this._lastSim = sim;
     const r = this.refs;
 
     const leftSp = Math.floor(sim.strategyPoints?.[0] ?? 0);
@@ -687,6 +957,9 @@ export class GameUI {
     const generation = sim.roundGeneration ?? sim.currentRound ?? 1;
     const sameRound = this._hudGeneration === generation;
     this._hudGeneration = generation;
+    if (!sameRound) {
+      this._resetMasteryNotifications();
+    }
     updateTeamPanels(
       r.teams,
       sim,
@@ -760,7 +1033,7 @@ export class GameUI {
     if (bannerVisible) {
       setText(r.banner, sim.bannerText);
     }
-    const isSlayerBanner = bannerVisible && (sim.bannerText.includes('龙血觉醒') || sim.bannerText.includes('巨龙已斩'));
+    const isSlayerBanner = bannerVisible && (sim.bannerText.includes('龙血觉醒') || sim.bannerText.includes('巨龙已斩') || sim.bannerText.includes('亲自下场') || sim.bannerText.includes('亲自出城'));
     r.banner.classList.toggle('visible', bannerVisible);
     r.banner.classList.toggle('dragon-slayer', isSlayerBanner);
 

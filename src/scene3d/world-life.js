@@ -18,6 +18,7 @@ import {
   FOREST_SIGN,
   MOAT_HALF_WIDTH,
   MOAT_BANK_Z,
+  MOAT_BACK_BANK_Z,
   FOREST_POND,
   TERRAIN_HALF_Z,
   createPixelTexture,
@@ -31,31 +32,62 @@ export function buildArenaMoat(s, terraceY, makeBox) {
   const near = MOAT_BANK_Z - 0.24;
   const far = TERRAIN_HALF_Z;
   const depth = near - far;
-  const water = new THREE.PlaneGeometry(width, depth);
-  for (let i = 0; i < water.attributes.uv.count; i++) {
-    water.attributes.uv.setX(i, water.attributes.uv.getX(i) * width / depth);
+  const backNear = -TERRAIN_HALF_Z;
+  const backFar = MOAT_BACK_BANK_Z + 0.24;
+  const backDepth = backNear - backFar;
+  const sideWidth = MOAT_HALF_WIDTH - 50;
+  const sideZSpan = far - backFar;
+  const waterY = terraceY * 0.63;
+
+  const makeWaterStrip = (w, d, cx, cz, mat) => {
+    const geo = new THREE.PlaneGeometry(w, d);
+    const uvScale = Math.max(1, w / Math.max(1, d));
+    for (let i = 0; i < geo.attributes.uv.count; i++) {
+      geo.attributes.uv.setX(i, geo.attributes.uv.getX(i) * uvScale);
+    }
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(cx, waterY, cz);
+    mesh.rotation.x = -Math.PI / 2;
+    s.arenaSceneryGroup.add(mesh);
+    return mesh;
+  };
+
+  const waterMat = s.mcMats.water.clone();
+  waterMat.opacity = 0.66;
+  // Front (+Z) moat channel
+  s.moatWater = makeWaterStrip(width, depth, 0, (far + near) / 2, waterMat);
+  // Back (-Z) moat channel
+  makeWaterStrip(width, backDepth, 0, (backFar + backNear) / 2, waterMat);
+  // Left (-X) & right (+X) moat channels connecting back to front
+  for (const side of [-1, 1]) {
+    makeWaterStrip(sideWidth, sideZSpan, side * (50 + sideWidth / 2), (backFar + far) / 2, waterMat);
   }
-  s.moatWater = new THREE.Mesh(water, s.mcMats.water.clone());
-  s.moatWater.material.opacity = 0.66;
-  s.moatWater.position.set(0, terraceY * 0.63, (far + near) / 2);
-  s.moatWater.rotation.x = -Math.PI / 2;
-  s.arenaSceneryGroup.add(s.moatWater);
 
   const { cobblestone, stoneBricks } = s.mcMats;
   const stoneCount = 28;
   const section = width / stoneCount;
   for (let i = 0; i < stoneCount; i++) {
     const x = -MOAT_HALF_WIDTH + (i + 0.5) * section;
+    // Front stone bank & coping
     const bank = makeBox(section, terraceY, 0.55, cobblestone);
     bank.position.set(x, terraceY / 2, MOAT_BANK_Z + 0.035);
     const coping = makeBox(section - 0.055, 0.22, 0.82, stoneBricks);
     coping.position.set(x, terraceY + 0.055, MOAT_BANK_Z + 0.015);
-    s.arenaSceneryGroup.add(bank, coping);
+    // Back stone bank & coping
+    const backBank = makeBox(section, terraceY, 0.55, cobblestone);
+    backBank.position.set(x, terraceY / 2, MOAT_BACK_BANK_Z - 0.035);
+    const backCoping = makeBox(section - 0.055, 0.22, 0.82, stoneBricks);
+    backCoping.position.set(x, terraceY + 0.055, MOAT_BACK_BANK_Z - 0.015);
+    s.arenaSceneryGroup.add(bank, coping, backBank, backCoping);
   }
+  const fullSideSpan = near - backFar + 0.6;
+  const sideCenterZ = (near + backFar) / 2;
   for (const side of [-1, 1]) {
-    const endBank = makeBox(0.58, terraceY, depth, cobblestone);
-    endBank.position.set(side * (MOAT_HALF_WIDTH + 0.29), terraceY / 2, (near + far) / 2);
-    s.arenaSceneryGroup.add(endBank);
+    const endBank = makeBox(0.58, terraceY, fullSideSpan, cobblestone);
+    endBank.position.set(side * (MOAT_HALF_WIDTH + 0.29), terraceY / 2, sideCenterZ);
+    const endCoping = makeBox(0.84, 0.22, fullSideSpan, stoneBricks);
+    endCoping.position.set(side * (MOAT_HALF_WIDTH + 0.29), terraceY + 0.055, sideCenterZ);
+    s.arenaSceneryGroup.add(endBank, endCoping);
   }
   s._buildMoatWildlife();
 }
@@ -390,20 +422,29 @@ export function updateForestSign(s, sim) {
   }
 
   const x = gameToWorldX(state.x);
-  const ground = s.getTerrainWorldY(sim, x, 0);
+  const baseY = s.sceneryGroup.position.y;
+  const ground = s.getTerrainWorldY(sim, x, 0) - baseY;
+  const leftGround = s.getTerrainWorldY(sim, x - 5.2, 0) - baseY;
+  const rightGround = s.getTerrainWorldY(sim, x + 5.2, 0) - baseY;
+  const slopeZ = THREE.MathUtils.clamp(Math.atan2(rightGround - leftGround, 10.4), -0.18, 0.18);
+  const landedY = ground + 1.72;
   if (state.phase === 'flying') {
     const t = THREE.MathUtils.clamp((sim.battleTime - state.dropAt) / FOREST_SIGN_FLIGHT_TIME, 0, 1);
     const arc = 4 * t * (1 - t);
     sign.position.set(
       THREE.MathUtils.lerp(FOREST_SIGN.x, x, t),
-      THREE.MathUtils.lerp(terraceY + FOREST_SIGN.yOffset, ground + 2.1, t) + 16 * arc,
+      THREE.MathUtils.lerp(terraceY + FOREST_SIGN.yOffset, landedY, t) + 16 * arc,
       THREE.MathUtils.lerp(FOREST_SIGN.z, 0, t),
     );
-    sign.rotation.set(-0.55 * arc, FOREST_SIGN.rotY + t * (2 * Math.PI - FOREST_SIGN.rotY - 0.22), 0.35 * arc);
+    sign.rotation.set(
+      -0.55 * arc,
+      FOREST_SIGN.rotY + t * (2 * Math.PI - FOREST_SIGN.rotY - 0.22),
+      t * slopeZ + 0.35 * arc,
+    );
     return;
   }
-  sign.position.set(x, ground + 2.1, 0);
-  sign.rotation.set(0, -0.22, 0);
+  sign.position.set(x, landedY, 0);
+  sign.rotation.set(0, -0.22, slopeZ);
 
   if (!debris.visible) return;
   const age = Math.max(0, sim.battleTime - state.brokenAt);
@@ -413,8 +454,8 @@ export function updateForestSign(s, sim) {
     const spread = t * (2.1 + (i % 4) * 0.65);
     const pieceX = x + Math.cos(angle) * spread;
     const pieceZ = Math.sin(angle) * spread;
-    const floor = s.getTerrainWorldY(sim, pieceX, pieceZ);
-    piece.position.set(pieceX, THREE.MathUtils.lerp(ground + 3.3, floor + 0.13, t) + 6 * t * (1 - t), pieceZ);
+    const floor = s.getTerrainWorldY(sim, pieceX, pieceZ) - baseY;
+    piece.position.set(pieceX, THREE.MathUtils.lerp(ground + 3.0, floor + 0.13, t) + 6 * t * (1 - t), pieceZ);
     piece.rotation.set(Math.sin(t * Math.PI) * 1.2, angle + t * 4, Math.sin(t * Math.PI) * 0.8);
   }
 }
@@ -474,7 +515,10 @@ export function updateCrowd(s, sim) {
   const isFever = (sim.battleTime ?? 0) >= (sim.feverTime ?? FEVER_TIME);
   const hasDragon = Boolean(sim.dragon && sim.dragon.active);
   const hasShake = (sim.shakeFrames ?? 0) > 0;
-  const excitement = 0.22 + (isFever ? 0.35 : 0) + (hasDragon ? 0.2 : 0) + (hasShake ? 0.25 : 0);
+  const hasHeroCheer = (sim.heroCheerTimer ?? 0) > 0 ||
+    sim.commanderState?.[0]?.hero?.phase === 'entering' ||
+    sim.commanderState?.[1]?.hero?.phase === 'entering';
+  const excitement = 0.22 + (isFever ? 0.35 : 0) + (hasDragon ? 0.2 : 0) + (hasShake ? 0.25 : 0) + (hasHeroCheer ? 0.72 : 0);
 
   const dummy = s._dummyObj;
   const parts = s._crowdPartMatrix;

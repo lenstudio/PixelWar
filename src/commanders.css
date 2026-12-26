@@ -14,28 +14,13 @@
   src: url("../assets/fonts/silkscreen-700.woff2") format("woff2");
 }
 
-@font-face {
-  font-family: "LocalNotoSansSC";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("../assets/fonts/noto-sans-sc-400-1.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "LocalNotoSansSC";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("../assets/fonts/noto-sans-sc-700-1.woff2") format("woff2");
-}
-
-:root {
+.codex-root {
   --bg: #0f1117;
   --bg-elevated: #171b24;
   --surface: #1d222e;
   --surface-hover: #252c3b;
   --border: #2e3748;
+  --border-strong: #3a465c;
   --border-dark: #0a0c10;
   --text: #f8fafc;
   --text-muted: #94a3b8;
@@ -43,14 +28,23 @@
   --gold: #facc15;
   --font-pixel: "Silkscreen", "LocalNotoSansSC", monospace;
   --font-sans: "LocalNotoSansSC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  color: var(--text);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  text-shadow: none;
+  user-select: text;
+  image-rendering: auto;
+  pointer-events: auto;
 }
 
-* {
+.codex-root,
+.codex-root *,
+.codex-root *::before,
+.codex-root *::after {
   box-sizing: border-box;
 }
 
-html,
-body {
+body.codex-page {
   margin: 0;
   padding: 0;
   min-height: 100%;
@@ -808,7 +802,7 @@ body {
   backdrop-filter: blur(4px);
 }
 
-body:has(.commander-profile[open]) {
+body.codex-page:has(.commander-profile[open]) {
   overflow: hidden;
 }
 
@@ -1279,6 +1273,86 @@ body:has(.commander-profile[open]) {
   color: var(--text-muted);
 }
 
+.roles-mastery-rule {
+  margin: 0 12px 10px;
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.72);
+  border-left: 3px solid #38bdf8;
+}
+
+.role-mastery-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: auto;
+  padding-top: 5px;
+  border-top: 1px dashed #2b3548;
+}
+
+.role-mastery-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 10px;
+  line-height: 1.3;
+  padding: 2px 5px;
+  background: rgba(15, 23, 42, 0.75);
+  border-left: 2px solid #475569;
+}
+
+.role-mastery-row.lv-2 {
+  border-left-color: #38bdf8;
+}
+
+.role-mastery-row.lv-3 {
+  border-left-color: #fbbf24;
+}
+
+.role-mastery-tag {
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.role-mastery-row.lv-2 .role-mastery-tag {
+  color: #7dd3fc;
+}
+
+.role-mastery-row.lv-3 .role-mastery-tag {
+  color: #fde047;
+}
+
+.role-mastery-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.role-mastery-reward {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0 3px;
+  color: #fef08a;
+  background: rgba(161, 98, 7, 0.35);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  white-space: nowrap;
+}
+
+.role-mastery-capstone {
+  font-size: 9.5px;
+  color: #fde68a;
+  line-height: 1.3;
+  padding-top: 1px;
+}
+
+.role-mastery-desc {
+  color: #94a3b8;
+}
+
 /* Frontline / Caster Class Pills */
 .class-pill {
   font-size: 11px;
@@ -1356,4 +1430,225 @@ body:has(.commander-profile[open]) {
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 6px;
+}
+
+/* In-game Codex Modal Dialog */
+.codex-dialog {
+  width: min(1380px, calc(100vw - 24px));
+  height: min(90dvh, 920px);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  background: #0f1117;
+  border: 2px solid var(--border);
+  box-shadow: 0 12px 0 #07090d, 0 0 40px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.codex-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.codex-dialog::backdrop {
+  background: rgba(6, 8, 12, 0.8);
+  backdrop-filter: blur(4px);
+}
+
+.codex-dialog-topbar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  background: linear-gradient(180deg, #1b2130, #131823);
+  border-bottom: 2px solid var(--border);
+}
+
+.codex-dialog-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.codex-dialog-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--gold);
+  letter-spacing: 0.02em;
+}
+
+.codex-dialog-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.codex-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.codex-dialog-body {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 18px 32px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(78, 168, 222, 0.1), transparent 36%),
+    radial-gradient(circle at 88% 8%, rgba(230, 57, 70, 0.08), transparent 32%),
+    linear-gradient(180deg, #12151e 0%, #0d1016 100%);
+}
+
+@media (max-width: 780px) {
+  .codex-dialog {
+    width: calc(100vw - 12px);
+    height: calc(100dvh - 12px);
+  }
+
+  .codex-dialog-body {
+    padding: 12px 12px 24px;
+  }
+}
+
+.codex-root .codex-side-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border: 1px solid #475569;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.codex-root .codex-side-badge.is-left {
+  background: rgba(37, 99, 235, 0.35);
+  border-color: #60a5fa;
+  color: #dbeafe;
+}
+
+.codex-root .codex-side-badge.is-right {
+  background: rgba(220, 38, 38, 0.35);
+  border-color: #f87171;
+  color: #fee2e2;
+}
+
+.profile-topbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.profile-nav-btn {
+  padding: 3px 9px;
+  background: #171e2d;
+  color: var(--text-soft);
+  border: 1px solid #354158;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.profile-nav-btn:hover {
+  background: #232d42;
+  color: #fff;
+  border-color: #60a5fa;
+}
+
+.profile-nav-btn.is-active {
+  background: var(--cmd-color, #2563eb);
+  border-color: #f8fafc;
+  color: #0b0e14;
+}
+
+.profile-nav-btn.is-left {
+  border-color: #3b82f6;
+}
+
+.profile-nav-btn.is-right {
+  border-color: #ef4444;
+}
+
+.profile-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.profile-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  background: #1e2636;
+  color: #f8fafc;
+  border: 2px solid #354158;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 0 #0a0c10;
+  transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.profile-action-btn:hover:not(:disabled) {
+  background: #2a354b;
+  border-color: var(--cmd-accent, #facc15);
+  transform: translateY(-1px);
+}
+
+.profile-action-btn:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+
+.profile-action-btn.is-primary {
+  background: #2563eb;
+  border-color: #0b1933;
+  box-shadow: inset 0 2px 0 #60a5fa, inset 0 -2px 0 #1d4ed8, 0 2px 0 #0a0c10;
+}
+
+.profile-action-btn.is-primary:hover:not(:disabled) {
+  background: #3b82f6;
+}
+
+.profile-action-btn.is-left {
+  border-color: #60a5fa;
+}
+
+.profile-action-btn.is-right {
+  border-color: #f87171;
+}
+
+.codex-inline-notice {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 7px 14px;
+  background: #1e293b;
+  border-top: 2px solid var(--gold);
+  color: #fef08a;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.codex-inline-notice.hidden {
+  display: none;
+}
+
+.commander-profile .profile-topbar {
+  pointer-events: auto;
 }

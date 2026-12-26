@@ -117,6 +117,7 @@ export class InstrumentedArcherSim extends ArcherSim {
   constructor(task) {
     super({});
     this._task = task;
+    this.heroDescentEnabled = Boolean(task.heroDescentEnabled);
     this._reworkCfg = getReworkConfig(task.rulesMode);
     if (typeof this.setCustomReworkConfig === 'function') {
       this.setCustomReworkConfig(this._reworkCfg);

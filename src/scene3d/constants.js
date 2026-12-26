@@ -162,6 +162,7 @@ export const FOREST_SIGN = { x: 0, yOffset: 8.1, z: -43.03, rotY: Math.PI };
 export const FOREST_CAMERA_X = 14.6;
 export const MOAT_HALF_WIDTH = 55;
 export const MOAT_BANK_Z = 16.6;
+export const MOAT_BACK_BANK_Z = -15.5;
 export const FOREST_POND = { x: 21, z: 27, width: 12, depth: 10 };
 export const FOREST_CLEARINGS = [
   ...[-1, 1].flatMap(side => [[side * FOREST_STANDS.x, 19, 9, 6], [side * FOREST_CAMERA_X, 18, 5.5, 4]]),
@@ -178,22 +179,257 @@ export const CAMERA_PRESETS = {
   left: { pos: new THREE.Vector3(-58, 22, 26), target: new THREE.Vector3(14, 14.8, 0) },
   right: { pos: new THREE.Vector3(58, 22, 26), target: new THREE.Vector3(-14, 14.8, 0) },
   cinematic: { pos: new THREE.Vector3(0, 17.5, 46), target: new THREE.Vector3(0, 16.5, 0) },
-  smart: { pos: new THREE.Vector3(0, 35, 86), target: new THREE.Vector3(0, 18, 0) },
+  smart: { pos: new THREE.Vector3(0, 34, 78), target: new THREE.Vector3(0, 16.5, 0) },
+  smart_broadcast: { pos: new THREE.Vector3(0, 35, 82), target: new THREE.Vector3(0, 16.2, 0) },
+  smart_steady: { pos: new THREE.Vector3(0, 35, 80), target: new THREE.Vector3(0, 17, 0) },
+  smart_cinema: { pos: new THREE.Vector3(0, 29, 64), target: new THREE.Vector3(0, 15.5, 0) },
+  smart_cut: { pos: new THREE.Vector3(0, 35, 82), target: new THREE.Vector3(0, 16.2, 0) },
   scoreboard: { pos: new THREE.Vector3(0, 38.5, 16), target: new THREE.Vector3(0, 33.5, -31) },
 };
 
-export const SMART_SHOT_HOLD = 6;
-export const SMART_SHOT_REST = 2.5;
+export function isSmartCameraPreset(presetName) {
+  return presetName === 'smart' ||
+    presetName === 'smart_broadcast' ||
+    presetName === 'smart_steady' ||
+    presetName === 'smart_cinema' ||
+    presetName === 'smart_cut';
+}
+
+export const SMART_SHOT_HOLD = 7.5;
+export const SMART_SHOT_REST = 3.2;
+export const SMART_CUT_MIN_HOLD = 6.5;
 export const SMART_AXES = ['x', 'y', 'z'];
-export const SMART_ORBIT_SPEED = new THREE.Vector3(0.18, 6, 5.5);
-export const SMART_LOOK_SPEED = new THREE.Vector3(8, 4, 4);
-export const SMART_VIEWS = [
-  { duration: 7, angle: 0, radius: 86, height: 35, look: 0 },
-  { duration: 12, angle: -0.9, radius: 53, height: 29, look: 9 },
-  { duration: 19, angle: -0.9, endAngle: 0.9, radius: 54, height: 28, look: 9, endLook: -9 },
-  { duration: 12, angle: 0.9, radius: 53, height: 29, look: -9 },
-  { duration: 43, angle: 0.9, endAngle: Math.PI * 2 - 0.9, radius: 57, height: 25, look: -9, endLook: 9 },
-];
+export const SMART_CAM_SPEED = new THREE.Vector3(11, 5.5, 11);
+export const SMART_LOOK_SPEED = new THREE.Vector3(9, 4.5, 4.5);
+
+// Fixed/rail stadium cameras for sports-broadcast multi-camera directing.
+export const BROADCAST_CAMERAS = {
+  main_stand: {
+    duration: 9.5,
+    mode: 'tripod',
+    pos: [0, 35, 82],
+    panWeight: 0.42,
+    lookClamp: [-22, 22],
+    lookY: 16.2,
+  },
+  sideline_rail: {
+    duration: 8.5,
+    mode: 'rail',
+    railY: 26.5,
+    railZ: 60,
+    railWeight: 0.85,
+    railClamp: [-34, 34],
+    panWeight: 0.95,
+    lookClamp: [-36, 36],
+    lookY: 15.2,
+  },
+  skycam: {
+    duration: 8.0,
+    mode: 'rail',
+    railY: 41,
+    railZ: 74,
+    railWeight: 0.30,
+    railClamp: [-16, 16],
+    panWeight: 0.35,
+    lookClamp: [-18, 18],
+    lookY: 16.5,
+  },
+  blue_stand: {
+    duration: 8.0,
+    mode: 'tripod',
+    pos: [-26, 31, 68],
+    panWeight: 0.85,
+    lookClamp: [-38, 10],
+    lookY: 15.4,
+  },
+  red_stand: {
+    duration: 8.0,
+    mode: 'tripod',
+    pos: [26, 31, 68],
+    panWeight: 0.85,
+    lookClamp: [-10, 38],
+    lookY: 15.4,
+  },
+  blue_goal: {
+    duration: 7.5,
+    mode: 'tripod',
+    pos: [-16, 25.5, 54],
+    panWeight: 0.35,
+    lookBaseX: -34,
+    lookClamp: [-41, -24],
+    lookY: 15.6,
+  },
+  red_goal: {
+    duration: 7.5,
+    mode: 'tripod',
+    pos: [16, 25.5, 54],
+    panWeight: 0.35,
+    lookBaseX: 34,
+    lookClamp: [24, 41],
+    lookY: 15.6,
+  },
+  air_follow: {
+    duration: 8.5,
+    mode: 'rail',
+    railY: 30,
+    railZ: 68,
+    railWeight: 0.35,
+    railClamp: [-22, 22],
+    panWeight: 0.95,
+    lookClamp: [-36, 36],
+    lookY: 19.5,
+  },
+};
+
+const BROADCAST_PROFILE = {
+  broadcast: true,
+  sequence: ['main_stand', 'sideline_rail', 'skycam', 'main_stand', 'blue_stand', 'red_stand'],
+  durationScale: 1.0,
+  motionScale: 0.0,
+  cutMode: 'frequent',
+  minCutHold: 4.5,
+  frontDeadzone: 3.0,
+  followRate: 0.55,
+  posSmooth: 1.9,
+  lookSmooth: 1.35,
+  eventMinPriority: 3,
+  eventCutPriority: 3,
+};
+
+// Multiple smart camera styles emphasizing calm, macro tactical cruising & sports broadcast.
+export const SMART_STYLE_PROFILES = {
+  smart: {
+    sequence: ['cruise_patrol', 'frontline_track', 'tactical_wide', 'flank_angle', 'cruise_patrol'],
+    durationScale: 1.15,
+    motionScale: 0.45,
+    cutMode: 'gentle',
+    minCutHold: 7.5,
+    frontDeadzone: 3.4,
+    followRate: 0.48,
+    posSmooth: 2.2,
+    lookSmooth: 1.85,
+    eventMinPriority: 3,
+    eventCutPriority: 5,
+  },
+  smart_broadcast: BROADCAST_PROFILE,
+  smart_cut: BROADCAST_PROFILE,
+  smart_steady: {
+    sequence: ['tactical_wide', 'cruise_patrol', 'tactical_wide'],
+    durationScale: 1.35,
+    motionScale: 0.22,
+    cutMode: 'none',
+    minCutHold: 99,
+    frontDeadzone: 4.5,
+    followRate: 0.38,
+    posSmooth: 2.5,
+    lookSmooth: 2.1,
+    eventMinPriority: 4,
+    eventCutPriority: 99,
+  },
+  smart_cinema: {
+    sequence: ['cruise_patrol', 'flank_angle', 'frontline_track', 'low_hero', 'tactical_wide', 'flank_angle'],
+    durationScale: 1.1,
+    motionScale: 0.65,
+    cutMode: 'balanced',
+    minCutHold: 6.2,
+    frontDeadzone: 2.8,
+    followRate: 0.56,
+    posSmooth: 2.0,
+    lookSmooth: 1.65,
+    eventMinPriority: 3,
+    eventCutPriority: 4,
+  },
+};
+
+// Front-hemisphere broadcast shot archetypes (commanding overview & cruise angles,
+// anchored smoothly to the battle frontline rather than cramped close-ups).
+export const SMART_SHOT_TYPES = {
+  cruise_patrol: {
+    duration: 13.5,
+    radius: 74,
+    radiusDelta: -2.2,
+    height: 34,
+    heightDelta: -0.6,
+    azimuth: 0.16,
+    azimuthSweep: -0.24,
+    lookY: 16.2,
+    anchorWeight: 0.55,
+    spanFactor: 0.18,
+  },
+  tactical_wide: {
+    duration: 12.0,
+    radius: 82,
+    radiusDelta: -2.0,
+    height: 36,
+    heightDelta: -0.6,
+    azimuth: 0.08,
+    azimuthSweep: -0.14,
+    lookY: 16.8,
+    anchorWeight: 0.30,
+    spanFactor: 0.14,
+  },
+  frontline_track: {
+    duration: 12.0,
+    radius: 64,
+    radiusDelta: -2.4,
+    height: 30,
+    heightDelta: -0.7,
+    azimuth: 0.14,
+    azimuthSweep: 0.08,
+    lookY: 15.4,
+    anchorWeight: 0.78,
+    spanFactor: 0.24,
+  },
+  flank_angle: {
+    duration: 11.5,
+    radius: 60,
+    radiusDelta: -2.0,
+    height: 28.5,
+    heightDelta: 0.5,
+    azimuth: 0.34,
+    azimuthSweep: -0.10,
+    lookY: 15.2,
+    anchorWeight: 0.80,
+    spanFactor: 0.20,
+    leadOffset: -3.2,
+  },
+  low_hero: {
+    duration: 9.5,
+    radius: 50,
+    radiusDelta: -2.4,
+    height: 22.5,
+    heightDelta: -0.4,
+    azimuth: 0.20,
+    azimuthSweep: 0.08,
+    lookY: 14.4,
+    anchorWeight: 0.88,
+    spanFactor: 0.20,
+  },
+  siege_focus: {
+    duration: 11.0,
+    radius: 56,
+    radiusDelta: -2.5,
+    height: 26.5,
+    heightDelta: -0.5,
+    azimuth: 0.28,
+    azimuthSweep: -0.08,
+    lookY: 15.6,
+    anchorWeight: 0.90,
+    spanFactor: 0.14,
+  },
+  air_dragon: {
+    duration: 11.5,
+    radius: 66,
+    radiusDelta: -2.2,
+    height: 31,
+    heightDelta: 0.8,
+    azimuth: 0.16,
+    azimuthSweep: 0.10,
+    lookY: 19.2,
+    anchorWeight: 0.82,
+    spanFactor: 0.14,
+  },
+};
 
 // Critically damped motion preserves velocity when a new shot is selected.
 export function smoothCameraVector(current, target, velocity, dt, smoothTime, maxSpeed) {

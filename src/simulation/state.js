@@ -21,6 +21,8 @@ import {
   Role,
   ROLE_COUNT,
   ROLE_META,
+  ROLE_MASTERY_MAX_LEVEL,
+  getRoleMasteryLevel,
   Doctrine,
   Posture,
   FlightPhase,
@@ -132,7 +134,6 @@ export function normalizeSandbox(config = {}) {
     rightCount: count(config.rightCount),
     weather: WEATHER_KINDS.includes(weather) ? weather : -1,
     terrain: config.terrain === 'flat' || TERRAIN_PROFILES.some(([id]) => id === config.terrain) ? config.terrain : 'random',
-    boss: ['auto', 'on', 'off'].includes(config.boss) ? config.boss : 'auto',
   };
 }
 
@@ -211,12 +212,24 @@ export function createDragonState(hp = 220, alive = false) {
   };
 }
 
+export function isUnitMasteryEligible(unit) {
+  if (!unit) return false;
+  return !unit.isTroll && !unit.isCraftsman && !unit.isAmbush &&
+    (unit.garrisonSlot ?? -1) < 0 && (unit.gateGuardTimer ?? 0) <= 0;
+}
+
+export function getUnitRoleLevel(unit) {
+  if (!isUnitMasteryEligible(unit)) return 1;
+  return Math.max(1, Math.min(ROLE_MASTERY_MAX_LEVEL, Math.trunc(unit.roleLevel ?? 1)));
+}
+
 export function createUnit() {
   return {
     tornado: createTornadoFlight(),
     alive: false,
     spectating: false,
     level: 1,
+    roleLevel: 1,
     spawnSerial: 0,
     x: 50.0,
     homeX: 50.0,
@@ -323,6 +336,9 @@ export function createUnit() {
     chargeRefresh: false,
     forcedDive: false,
     forcedDiveMark: false,
+    _masteryCavChargeUsed: false,
+    _masteryBowShot: 0,
+    _masteryFireAt: -10.0,
     _dragonFireTickedAt: -10.0,
     _mageClass: '',
     _shieldClass: '',
@@ -345,6 +361,7 @@ export function resetUnit(u) {
   u.alive = true;
   u.spectating = false;
   u.level = 1;
+  u.roleLevel = 1;
   u.x = 50.0;
   u.homeX = 50.0;
   u.targetX = 50.0;
@@ -457,6 +474,9 @@ export function resetUnit(u) {
   u.chargeRefresh = false;
   u.forcedDive = false;
   u.forcedDiveMark = false;
+  u._masteryCavChargeUsed = false;
+  u._masteryBowShot = 0;
+  u._masteryFireAt = -10.0;
   u._scorchTickedAt = -10.0;
   u._dragonFireTickedAt = -10.0;
   u._mageClass = '';
@@ -624,6 +644,8 @@ export function initSimFields(sim, onEvent = null) {
   sim.castleMaxHp = [CASTLE_MAX_HP, CASTLE_MAX_HP];
   sim.castleLevel = [1, 1];
   sim.unitLevel = [1, 1];
+  sim.roleProduced = [Array(ROLE_COUNT).fill(0), Array(ROLE_COUNT).fill(0)];
+  sim.roleLevel = [Array(ROLE_COUNT).fill(1), Array(ROLE_COUNT).fill(1)];
   sim.roundStats = createRoundStats();
   sim.manualOrder = ['auto', 'auto'];
   sim.manualFormation = [-1, -1];
@@ -694,7 +716,11 @@ export function initSimFields(sim, onEvent = null) {
     vx: 0.0,
     vy: 0.0,
     radius: METEOR_EXPLOSION_RADIUS,
+    owner: -1,
+    burn: false,
   }));
+  sim.skyStrikes = [[], []];
+  sim.terrainTween = null;
   sim.meteorCooldown = 1.2;
   sim.tornadoes = Array.from({ length: MAX_TORNADOES }, () => ({
     active: false,
@@ -731,7 +757,8 @@ export function initSimFields(sim, onEvent = null) {
 
   sim.commanders = ['barton', null];
   sim.autoRandomEnemyCommander = true;
-  sim.commanderState = [createCommanderState(), createCommanderState()];
+  sim.heroDescentEnabled = true;
+  sim.commanderState = [createCommanderState(0), createCommanderState(1)];
   sim.elementalTerrain = [-1, -1];
   sim.groundZones = Array.from({ length: MAX_GROUND_ZONES }, createGroundZone);
   sim.dragonFires = Array.from({ length: MAX_DRAGON_FIRES }, createDragonFire);
@@ -758,6 +785,8 @@ const TRANSIENT_EXPORT_KEYS = new Set([
   'experimentalFormationRoleOrders',
   '_prevReload',
   'terrainShift',
+  'terrainTween',
+  'skyStrikes',
 ]);
 
 const CUSTOM_IMPORT_KEYS = new Set([
@@ -824,6 +853,30 @@ export function importSimState(sim, save) {
         }), value);
         continue;
       }
+      if (key === 'roleProduced') {
+        if (Array.isArray(source[key]) && source[key].length === 2) {
+          next[key] = source[key].map((arr) => {
+            const safe = Array.isArray(arr) ? arr.slice(0, ROLE_COUNT) : [];
+            while (safe.length < ROLE_COUNT) safe.push(0);
+            return safe.map((v) => (Number.isFinite(v) ? Math.max(0, Math.trunc(v)) : 0));
+          });
+        } else {
+          next[key] = [Array(ROLE_COUNT).fill(0), Array(ROLE_COUNT).fill(0)];
+        }
+        continue;
+      }
+      if (key === 'roleLevel') {
+        if (Array.isArray(source[key]) && source[key].length === 2) {
+          next[key] = source[key].map((arr) => {
+            const safe = Array.isArray(arr) ? arr.slice(0, ROLE_COUNT) : [];
+            while (safe.length < ROLE_COUNT) safe.push(1);
+            return safe.map((v) => (Number.isFinite(v) ? Math.max(1, Math.min(ROLE_MASTERY_MAX_LEVEL, Math.trunc(v))) : 1));
+          });
+        } else {
+          next[key] = [Array(ROLE_COUNT).fill(1), Array(ROLE_COUNT).fill(1)];
+        }
+        continue;
+      }
       if (key === 'terrainProfile' || key === 'airdrop' || key === 'forestSign') {
         next[key] = Object.hasOwn(source, key) ? copySaveValue(source[key], value) : value;
         continue;
@@ -842,6 +895,9 @@ export function importSimState(sim, save) {
         next[key] = copySaveValue(source[key].map(unit => ({
           ...baseUnit,
           ...unit,
+          roleLevel: Number.isFinite(unit.roleLevel)
+            ? Math.max(1, Math.min(ROLE_MASTERY_MAX_LEVEL, Math.trunc(unit.roleLevel)))
+            : 1,
           _mageClass: unit._mageClass ?? '',
           _shieldClass: unit._shieldClass ?? '',
           tornado: { ...createTornadoFlight(), ...unit.tornado, standThrow: { ...createStandThrow(), ...unit.tornado?.standThrow } },
@@ -861,6 +917,19 @@ export function importSimState(sim, save) {
       }
       if (key === 'actionCooldowns') {
         next[key] = copySaveValue({ tornado: 0, ...source[key] }, value);
+        continue;
+      }
+      if (key === 'meteors' && Array.isArray(source[key])) {
+        next[key] = copySaveValue(source[key].map(m => ({ owner: -1, burn: false, ...m })), value);
+        continue;
+      }
+      if ((key === 'strategyTimer' || key === 'strategyLastUsed') && Array.isArray(source[key]) && source[key].length === 2) {
+        next[key] = copySaveValue(source[key].map((arr) => {
+          if (!Array.isArray(arr)) return arr;
+          const padded = arr.slice(0, STRATEGY_COUNT);
+          while (padded.length < STRATEGY_COUNT) padded.push(key === 'strategyTimer' ? 0 : -100);
+          return padded;
+        }), value);
         continue;
       }
       if (key === 'tornadoes' && Array.isArray(source[key])) {
@@ -962,7 +1031,12 @@ export function importSimState(sim, save) {
     : [0, 0];
 
   Object.assign(sim, next);
+  if (!Object.hasOwn(source, 'roleLevel')) {
+    sim.roleLevel = sim.roleProduced.map((arr) => arr.map((cnt, role) => getRoleMasteryLevel(role, cnt)));
+  }
   sim.terrainShift = null;
+  sim.terrainTween = null;
+  sim.skyStrikes = [[], []];
   sim._applyRulesConfig(getProductionReworkConfig(sim.rulesMode));
   if (sim.commanders[0] && sim.commanders[0] === sim.commanders[1]) {
     // A duplicate lineup from an older save needs a fresh round so role and castle bonuses are initialized together.

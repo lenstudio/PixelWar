@@ -180,6 +180,7 @@ export function createUnit(side, role, isTroll = false) {
   parts.wardBubbleMat = wardBubbleMat;
   parts.wardWire = wardWire;
   parts.wardRing = wardRing;
+  parts.baseWardY = bubbleCenterY;
 
   // Rising 3D voxel '+' healing cross
   const healCross = new THREE.Group();
@@ -235,6 +236,7 @@ export function createUnit(side, role, isTroll = false) {
   iceBlock.visible = false;
   group.add(iceBlock);
   parts.iceBlock = iceBlock;
+  parts.baseIceScale = iceBlock.scale.clone();
 
   // Floating lime/emerald voxel bubbles for Poison status
   const poisonBubbles = new THREE.Group();
@@ -353,6 +355,108 @@ export function createUnit(side, role, isTroll = false) {
             ? 3.1
             : 2.95;
   group.add(hpBar);
+  parts.baseHpBarY = hpBar.position.y;
+
+  // Role mastery rank badges & ground ring (attached directly to group, outside bodyRoot)
+  if (!isTroll) {
+    const rankBadge = new THREE.Group();
+    rankBadge.position.y = hpBar.position.y - 0.45;
+    rankBadge.renderOrder = 14;
+    rankBadge.visible = false;
+
+    const lv2CyanMat = getBasicMat('rank_lv2_cyan', { color: 0x38bdf8 });
+    const lv2LightMat = getBasicMat('rank_lv2_light', { color: 0xe0f2fe });
+    const rankLv2Group = new THREE.Group();
+    const chevL = new THREE.Mesh(getBoxGeo(0.28, 0.09, 0.1), lv2CyanMat);
+    chevL.position.set(-0.11, 0, 0);
+    chevL.rotation.z = 0.58;
+    const chevR = new THREE.Mesh(getBoxGeo(0.28, 0.09, 0.1), lv2CyanMat);
+    chevR.position.set(0.11, 0, 0);
+    chevR.rotation.z = -0.58;
+    const pipC = new THREE.Mesh(getBoxGeo(0.14, 0.14, 0.12), lv2LightMat);
+    pipC.position.set(0, 0.16, 0);
+    pipC.rotation.z = Math.PI / 4;
+    const pipL = new THREE.Mesh(getBoxGeo(0.1, 0.1, 0.1), lv2LightMat);
+    pipL.position.set(-0.34, 0.04, 0);
+    pipL.rotation.z = Math.PI / 4;
+    const pipR = new THREE.Mesh(getBoxGeo(0.1, 0.1, 0.1), lv2LightMat);
+    pipR.position.set(0.34, 0.04, 0);
+    pipR.rotation.z = Math.PI / 4;
+    rankLv2Group.add(chevL, chevR, pipC, pipL, pipR);
+    rankLv2Group.visible = false;
+
+    const lv3GoldMat = getBasicMat('rank_lv3_gold', { color: 0xfbbf24 });
+    const lv3BrightMat = getBasicMat('rank_lv3_bright', { color: 0xfef08a });
+    const lv3GemMat = getBasicMat(`rank_lv3_gem_${side}`, { color: side === 0 ? 0x38bdf8 : 0xf43f5e });
+    const rankLv3Group = new THREE.Group();
+    const crownBase = new THREE.Mesh(getBoxGeo(0.7, 0.14, 0.18), lv3GoldMat);
+    const prongL = new THREE.Mesh(getBoxGeo(0.15, 0.24, 0.16), lv3GoldMat);
+    prongL.position.set(-0.27, 0.17, 0);
+    const prongC = new THREE.Mesh(getBoxGeo(0.16, 0.32, 0.18), lv3BrightMat);
+    prongC.position.set(0, 0.21, 0);
+    const prongR = new THREE.Mesh(getBoxGeo(0.15, 0.24, 0.16), lv3GoldMat);
+    prongR.position.set(0.27, 0.17, 0);
+    const tipL = new THREE.Mesh(getBoxGeo(0.11, 0.11, 0.11), lv3BrightMat);
+    tipL.position.set(-0.27, 0.32, 0);
+    const tipR = new THREE.Mesh(getBoxGeo(0.11, 0.11, 0.11), lv3BrightMat);
+    tipR.position.set(0.27, 0.32, 0);
+    const crownGem = new THREE.Mesh(getBoxGeo(0.14, 0.14, 0.22), lv3GemMat);
+    crownGem.position.set(0, 0.02, 0);
+    const rankMotes = [];
+    for (let i = 0; i < 2; i++) {
+      const mote = new THREE.Mesh(getBoxGeo(0.12, 0.12, 0.12), lv3BrightMat);
+      rankLv3Group.add(mote);
+      rankMotes.push(mote);
+    }
+    rankLv3Group.add(crownBase, prongL, prongC, prongR, tipL, tipR, crownGem);
+    rankLv3Group.visible = false;
+
+    rankBadge.add(rankLv2Group, rankLv3Group);
+    group.add(rankBadge);
+    parts.rankBadge = rankBadge;
+    parts.rankLv2Group = rankLv2Group;
+    parts.rankLv3Group = rankLv3Group;
+    parts.rankMotes = rankMotes;
+
+    if (role !== Role.DragonRider) {
+      const rankRingLv2Mat = getBasicMat('rank_ring_lv2_mat', {
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      });
+      const rankRingLv3Mat = getBasicMat('rank_ring_lv3_mat', {
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      });
+      const rrHalf = ringHalf + 0.16;
+      const rrLen = Math.max(0.22, rrHalf * 0.5);
+      const rrThick = 0.065;
+      const rankRing = new THREE.Group();
+      rankRing.position.y = 0.05;
+      const rankRingMeshes = [];
+      const cornerGeoX = getBoxGeo(rrLen, 0.032, rrThick);
+      const cornerGeoZ = getBoxGeo(rrThick, 0.032, rrLen);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const barX = new THREE.Mesh(cornerGeoX, rankRingLv2Mat);
+          barX.position.set(sx * (rrHalf - rrLen * 0.5), 0, sz * rrHalf);
+          const barZ = new THREE.Mesh(cornerGeoZ, rankRingLv2Mat);
+          barZ.position.set(sx * rrHalf, 0, sz * (rrHalf - rrLen * 0.5));
+          rankRing.add(barX, barZ);
+          rankRingMeshes.push(barX, barZ);
+        }
+      }
+      rankRing.visible = false;
+      group.add(rankRing);
+      parts.rankRing = rankRing;
+      parts.rankRingMeshes = rankRingMeshes;
+      parts.rankRingLv2Mat = rankRingLv2Mat;
+      parts.rankRingLv3Mat = rankRingLv3Mat;
+    }
+  }
 
   batchUnitParts(bodyRoot, parts);
 

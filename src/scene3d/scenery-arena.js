@@ -45,32 +45,19 @@ export function buildLowBackdrop(s, terraceY = 2.0) {
   screenPlinth.receiveShadow = true;
   group.add(screenPlinth);
 
-  // Soft radial mist halo beneath the stone platform to blend edges into the sky fog
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  const grad = ctx.createRadialGradient(128, 128, 36, 128, 128, 126);
-  grad.addColorStop(0.0, 'rgba(244, 248, 252, 0.92)');
-  grad.addColorStop(0.58, 'rgba(232, 240, 248, 0.68)');
-  grad.addColorStop(0.84, 'rgba(220, 232, 244, 0.22)');
-  grad.addColorStop(1.0, 'rgba(216, 228, 240, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  s._lowBackdropMat = new THREE.MeshLambertMaterial({
-    color: 0xdbe6f0,
-    map: tex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.9,
-  });
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(210, 146), s._lowBackdropMat);
-  plate.rotation.x = -Math.PI * 0.5;
-  plate.position.set(0, -1.25, -7);
-  plate.receiveShadow = true;
-  group.add(plate);
+  // Full-world opaque repeating grass ground cover so rising castles are cleanly occluded below ground
+  const lowGrassTex = s.mcTex.valleyGrass.clone();
+  lowGrassTex.wrapS = THREE.RepeatWrapping;
+  lowGrassTex.wrapT = THREE.RepeatWrapping;
+  lowGrassTex.repeat.set(180, 180);
+  lowGrassTex.needsUpdate = true;
+  const lowGrassMat = new THREE.MeshLambertMaterial({ map: lowGrassTex });
+  s._lowBackdropMat = null;
+  const grassWorld = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), lowGrassMat);
+  grassWorld.rotation.x = -Math.PI * 0.5;
+  grassWorld.position.set(0, -1.26, 0);
+  grassWorld.receiveShadow = true;
+  group.add(grassWorld);
 
   group.visible = false;
   s.lowBackdropGroup = group;
@@ -201,13 +188,19 @@ export function buildSceneryArena(s) {
   s.farSceneryGroup.add(seaWater);
   s.riverWater = seaWater;
 
-  // Compact meadow pad under the arena enclosure for Medium view distance
+  // Full-world opaque grass ground cover for Medium view distance (also prevents seeing under rising castles)
+  const arenaGrassTex = s.mcTex.valleyGrass.clone();
+  arenaGrassTex.wrapS = THREE.RepeatWrapping;
+  arenaGrassTex.wrapT = THREE.RepeatWrapping;
+  arenaGrassTex.repeat.set(180, 180);
+  arenaGrassTex.needsUpdate = true;
+  const arenaGrassMat = new THREE.MeshLambertMaterial({ map: arenaGrassTex });
   const arenaMeadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(142, 68),
-    s.mcMats.valleyGrass
+    new THREE.PlaneGeometry(900, 900),
+    arenaGrassMat
   );
   arenaMeadow.rotation.x = -Math.PI * 0.5;
-  arenaMeadow.position.set(0, 0.0, -10);
+  arenaMeadow.position.set(0, 0.0, 0);
   arenaMeadow.receiveShadow = true;
   s.arenaSceneryGroup.add(arenaMeadow);
 
@@ -225,9 +218,9 @@ export function buildSceneryArena(s) {
   seawallRim.position.set(0, 0.7, -40.5);
   s.farSceneryGroup.add(seawallRim);
 
-  // Raised Town Courtyard Plateau (X: -62..+62, Z: -37..-10)
-  const courtyard = makeBox(126, terraceY, 28, s.mcMats.grassBlock, { receive: true });
-  courtyard.position.set(0, terraceY * 0.5, -24);
+  // Raised Town Courtyard Plateau pulled back behind the rear moat (X: -62..+62, Z: -37.5..-15.5)
+  const courtyard = makeBox(126, terraceY, 22, s.mcMats.grassBlock, { receive: true });
+  courtyard.position.set(0, terraceY * 0.5, -26.5);
   s.arenaSceneryGroup.add(courtyard);
 
   // 2. Neat Medieval Stone-Brick Road Network & Town Plaza
@@ -243,7 +236,7 @@ export function buildSceneryArena(s) {
   addRoad(0, -31.5, 112, 2.2);
   // Fit the connecting stones between the avenues so crossing faces don't compete for depth.
   for (const ax of [-35.5, -18, 0, 18, 35.5]) {
-    for (const [from, to] of [[-33.5, -32.6], [-30.4, -18.1], [-14.9, -11.5]]) {
+    for (const [from, to] of [[-33.5, -32.6], [-30.4, -18.1]]) {
       addRoad(ax, (from + to) / 2, 2.8, to - from);
     }
   }
@@ -324,12 +317,12 @@ export function buildSceneryArena(s) {
 
   const cottages = [
     { x: -46, z: -24, w: 6.0, d: 4.8, wallH: 3.4, roofMat: s.mcMats.sprucePlanks, rotateY: 0 },
-    { x: -46, z: -12.5, w: 5.2, d: 4.4, wallH: 3.0, roofMat: s.mcMats.oakPlanks, rotateY: Math.PI },
+    { x: -46, z: -21.0, w: 5.2, d: 4.4, wallH: 3.0, roofMat: s.mcMats.oakPlanks, rotateY: Math.PI },
     { x: -27, z: -24.5, w: 5.6, d: 4.6, wallH: 3.3, roofMat: s.mcMats.sprucePlanks, rotateY: 0 },
     { x: -9.5, z: -24.5, w: 5.6, d: 4.8, wallH: 3.5, roofMat: s.mcMats.sprucePlanks, rotateY: 0 },
     { x: 9.5, z: -24.5, w: 5.6, d: 4.8, wallH: 3.5, roofMat: s.mcMats.oakPlanks, rotateY: 0 },
     { x: 27, z: -24.5, w: 5.6, d: 4.6, wallH: 3.3, roofMat: s.mcMats.oakPlanks, rotateY: 0 },
-    { x: 46, z: -12.5, w: 5.2, d: 4.4, wallH: 3.0, roofMat: s.mcMats.sprucePlanks, rotateY: Math.PI },
+    { x: 46, z: -21.0, w: 5.2, d: 4.4, wallH: 3.0, roofMat: s.mcMats.sprucePlanks, rotateY: Math.PI },
     { x: 46, z: -24, w: 6.0, d: 4.8, wallH: 3.4, roofMat: s.mcMats.oakPlanks, rotateY: 0 },
   ];
   for (const c of cottages) {
@@ -374,8 +367,8 @@ export function buildSceneryArena(s) {
     s.farSceneryGroup.add(g);
   };
 
-  buildCropPlot(-9.5, -12.8, 7.2, 3.6);
-  buildCropPlot(9.5, -12.8, 7.2, 3.6);
+  buildCropPlot(-9.5, -20.2, 7.2, 3.6);
+  buildCropPlot(9.5, -20.2, 7.2, 3.6);
   buildCropPlot(-54, -22, 5.2, 6.2);
   buildCropPlot(54, -22, 5.2, 6.2);
 
@@ -421,7 +414,7 @@ export function buildSceneryArena(s) {
   buildVoxelSheep(13.2, -28.6, 1.3);
 
   // Golden Hay Bale stacks near cottages
-  for (const [hx, hz] of [[-32, -27], [-31, -27], [32, -27], [31, -27], [-50, -14], [50, -14]]) {
+  for (const [hx, hz] of [[-32, -27], [-31, -27], [32, -27], [31, -27], [-50, -19.2], [50, -19.2]]) {
     const hay = makeBox(1.0, 1.0, 1.0, s.mcMats.hayBale);
     hay.position.set(hx, terraceY + 0.5, hz);
     s.farSceneryGroup.add(hay);

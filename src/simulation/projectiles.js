@@ -36,6 +36,7 @@ import {
   clampCol,
   isOutsideField,
 } from './state.js';
+import { getActiveHero } from '../commanders/hero-ai.js';
 
 export function bowShotY(_sim, a) {
   return (a.spectating && a.tornado.standThrow.standBlend === 1 ? a.tornado.standThrow.y : a.groundY) - 15.0;
@@ -314,7 +315,10 @@ function tryHitCover(sim, ar) {
     const damage = ar.kind === ArrowKind.Boulder ? 55 : ar.kind === ArrowKind.Fire ? 30 : 8;
     sim._damageObject(cover, damage, ar.fromDragon || cover.leftSide === ar.fromLeft ? null : ar.fromLeft ? 0 : 1, ar.x, ar.y);
     sim._addParticles(ar.x, ar.y, cover.hp ? 3 : 10);
-    if (!cover.hp) sim._addPopup(cover.x, roofY - 3.0, '破掩体!');
+    if (!cover.hp) {
+      sim._addPopup(cover.x, roofY - 3.0, '破掩体!');
+      sim._emit('cover_break', { x: cover.x, y: roofY });
+    }
     if (sim.sfxHitCd <= 0.0) {
       sim._emit(ar.kind === ArrowKind.Normal ? 'hit' : 'explosion', {
         x: ar.x,
@@ -330,6 +334,32 @@ function tryHitCover(sim, ar) {
 }
 
 function tryHitUnit(sim, ar, targets, sideShields) {
+  const targetSide = ar.fromLeft ? 1 : 0;
+  const enemyHero = getActiveHero(sim, targetSide);
+  if (enemyHero && enemyHero.alive && !ar.fromDragon) {
+    const hdx = Math.abs(ar.x - enemyHero.x);
+    const hGround = enemyHero.flightY > 40 ? enemyHero.flightY : enemyHero.groundY;
+    const hdy = ar.y - (hGround - 16);
+    if (hdx <= 9.0 && Math.abs(hdy) <= 18.0) {
+      ar.active = false;
+      const dmg = ar.damage > 0 ? ar.damage : ar.kind === ArrowKind.Boulder ? 42 : ar.kind === ArrowKind.Fire ? 18 : 6;
+      const isArrow = ar.kind !== ArrowKind.Boulder;
+      // Friendly shields standing ahead of the hero intercept incoming non-sniper arrows.
+      let intercept = null;
+      if (isArrow && !ar.sniper && enemyHero.flightY <= 40) {
+        for (let j = 0; j < sideShields.length; j++) {
+          const guard = sideShields[j];
+          const ahead = (guard.x - enemyHero.x) * (ar.vx >= 0 ? -1.0 : 1.0);
+          if (guard.alive && ahead >= 0 && ahead <= 24.0) {
+            intercept = guard;
+            break;
+          }
+        }
+      }
+      sim._damageUnit(intercept || enemyHero, dmg, ar.fromLeft, false, isArrow, false, true);
+      return true;
+    }
+  }
   for (let i = 0; i < targets.length; i++) {
     const tg = targets[i];
     if (!tg.alive || tg.garrisonSlot >= 0) continue;
@@ -415,6 +445,7 @@ function tryHitUnit(sim, ar, targets, sideShields) {
         victim.poisonTicks = shieldTicks ? Math.max(victim.poisonTicks, shieldTicks) : 5;
         victim.poisonDmg = Math.max(victim.poisonDmg || 0, 2);
         sim._addPopup(victim.x, sim._hitY(victim) - 16.0, '中毒');
+        sim._emit('poison_apply', { x: victim.x, y: sim._hitY(victim) });
       }
     }
     if (arrow && victim.role === Role.Shield) {
@@ -587,6 +618,7 @@ export function updateArrows(sim, dt) {
           if (!ar.fromDragon) sim.roundStats[ar.fromLeft ? 0 : 1].kills++;
           if (ar.fromLeft && !ar.fromDragon) sim._addScore(180);
           sim._addPopup(oppCat.x, oppCat.groundY - 24.0, '攻城摧毁!');
+          sim._emit('catapult_destroy', { x: oppCat.x, y: oppCat.groundY - 10.0 });
           sim._emit('explosion', { x: oppCat.x, y: oppCat.groundY - 10.0, catapult: true });
         } else if (sim.sfxHitCd <= 0.0) {
           sim._emit('hit', { x: ar.x, y: ar.y, catapult: true });

@@ -6,25 +6,40 @@
   <meta name="theme-color" content="#0f1117" />
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
   <title>统帅图鉴 · PixelWar 像素攻城</title>
-  <link rel="stylesheet" href="./src/commanders.css?v=1798092798" />
+  <link rel="stylesheet" href="./src/commanders.css?v=1798183000" />
   <script type="importmap">
-    {
+        {
       "imports": {
         "three": "./assets/vendor/three/three.module.min.js",
         "three/addons/": "./assets/vendor/three/addons/",
-        "./src/commanders.js": "./src/commanders.js?v=1798049869",
+        "./src/commanders.js": "./src/commanders.js?v=1798170786",
         "./src/commander-avatars3d.js": "./src/commander-avatars3d.js?v=1798091657",
-        "./src/constants.js": "./src/constants.js?v=1798167561",
-        "./src/icons.js": "./src/icons.js?v=1798090741",
-        "./src/commander-ai.js": "./src/commander-ai.js?v=1798090951",
-        "./src/commander-runtime.js": "./src/commander-runtime.js?v=1798090951",
-        "./src/balance-rules.js": "./src/balance-rules.js?v=1798090728"
+        "./src/constants.js": "./src/constants.js?v=1798212239",
+        "./src/icons.js": "./src/icons.js?v=1798178051",
+        "./src/commander-ai.js": "./src/commander-ai.js?v=1798170786",
+        "./src/commander-runtime.js": "./src/commander-runtime.js?v=1798216446",
+        "./src/balance-rules.js": "./src/balance-rules.js?v=1798090728",
+        "./src/commanders/ai-formations.js": "./src/commanders/ai-formations.js?v=1798170786",
+        "./src/commanders/ai-planner.js": "./src/commanders/ai-planner.js?v=1798170786",
+        "./src/commanders/ai-profiles-arcane.js": "./src/commanders/ai-profiles-arcane.js?v=1798170786",
+        "./src/commanders/ai-profiles-martial.js": "./src/commanders/ai-profiles-martial.js?v=1798170786",
+        "./src/commanders/ai-snapshot.js": "./src/commanders/ai-snapshot.js?v=1798170786",
+        "./src/commanders/roster-arcane.js": "./src/commanders/roster-arcane.js?v=1798170786",
+        "./src/commanders/roster-martial.js": "./src/commanders/roster-martial.js?v=1798170786",
+        "./src/commanders/runtime-events.js": "./src/commanders/runtime-events.js?v=1798170786",
+        "./src/commanders/runtime-helpers.js": "./src/commanders/runtime-helpers.js?v=1798175903",
+        "./src/commanders/runtime-modifiers.js": "./src/commanders/runtime-modifiers.js?v=1798170786",
+        "./src/commanders/runtime-skills.js": "./src/commanders/runtime-skills.js?v=1798216446",
+        "./src/commanders/hero-ai.js": "./src/commanders/hero-ai.js?v=1798253985",
+        "./src/commanders/runtime-specs.js": "./src/commanders/runtime-specs.js?v=1798216422",
+        "./src/commanders/svg.js": "./src/commanders/svg.js?v=1798170786",
+        "./src/ui/codex.js": "./src/ui/codex.js?v=1798183000"
       }
     }
   </script>
   <link rel="modulepreload" href="./assets/vendor/three/three.module.min.js" />
 </head>
-<body>
+<body class="codex-page codex-root">
   <div class="codex-shell">
     <header class="codex-header">
       <div>
@@ -65,7 +80,7 @@
     <main id="commanders-grid" class="commanders-grid" aria-live="polite"></main>
   </div>
 
-  <dialog id="commander-profile" class="commander-profile" aria-labelledby="profile-name">
+  <dialog id="commander-profile" class="codex-root commander-profile" aria-labelledby="profile-name">
     <div class="profile-topbar">
       <span>统帅档案</span>
       <button type="button" id="profile-close" class="profile-close" autofocus>关闭 ESC</button>
@@ -73,6 +88,6 @@
     <div id="profile-layout" class="profile-layout"></div>
   </dialog>
 
-  <script type="module" src="./src/commanders-page.js?v=1798092783"></script>
+  <script type="module" src="./src/commanders-page.js?v=1798172027"></script>
 </body>
 </html>

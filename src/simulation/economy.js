@@ -12,6 +12,11 @@ import {
   CASTLE_GUARD_COUNT,
   Role,
   ROLE_COUNT,
+  ROLE_META,
+  ROLE_MASTERY_MAX_LEVEL,
+  ROLE_MASTERY_TITLES,
+  getRoleMasteryLevel,
+  getRoleMasteryBonus,
   Doctrine,
   Posture,
   FlightPhase,
@@ -53,6 +58,7 @@ import {
   UNIT_HP,
   UPGRADE_COSTS,
   clampCol,
+  isUnitMasteryEligible,
   resetUnit,
 } from './state.js';
 
@@ -204,15 +210,17 @@ export function upgrade(sim, side, kind) {
   if (!status.canUpgrade) return false;
   sim.strategyPoints[side] -= status.cost;
   if (kind === 'units') {
+    const prevArmyLevel = sim.unitLevel[side];
     sim.unitLevel[side]++;
+    const nextArmyLevel = sim.unitLevel[side];
+    const armyRatio = (1 + (nextArmyLevel - 1) * LEVEL_HP_BONUS) / (1 + (prevArmyLevel - 1) * LEVEL_HP_BONUS);
     const team = side === 0 ? sim.leftTeam : sim.rightTeam;
     for (const unit of team) {
       if (!unit.alive) continue;
       const previousMax = unit.maxHp;
-      const base = UNIT_HP[unit.role] * (unit.isTroll ? 5 : 1);
-      unit.level = sim.unitLevel[side];
-      unit.maxHp = sim._unitMaxHp(base, side);
-      unit.hp = Math.max(1, Math.min(unit.maxHp, unit.hp + unit.maxHp - previousMax));
+      unit.level = nextArmyLevel;
+      unit.maxHp = Math.max(1, Math.round(previousMax * armyRatio));
+      unit.hp = Math.max(1, Math.min(unit.maxHp, unit.hp + Math.max(0, unit.maxHp - previousMax)));
     }
   } else {
     sim.castleLevel[side]++;
@@ -222,6 +230,7 @@ export function upgrade(sim, side, kind) {
     catapult.maxHp += 20;
     if (catapult.alive) catapult.hp += 20;
   }
+  sim._emit('upgrade_done', { side, kind });
   return true;
 }
 
@@ -312,10 +321,12 @@ export function recruitUnit(sim, side, role) {
     sim.reservePopulation[side] -= status.cost;
     sim.training[side][role].active = true;
     sim.training[side][role].remaining = sim._trainingTime(side, role);
+    sim._emit('recruit_start', { side, role });
     return true;
   }
   if (status.canQueue) {
     sim.recruitQueue[side][sim.recruitCount[side]++] = role;
+    sim._emit('recruit_start', { side, role });
     return true;
   }
   return false;
@@ -344,7 +355,90 @@ export function cancelQueuedRecruit(sim, side, index) {
   return true;
 }
 
-export function initializeUnit(sim, a, role, isLeft, x) {
+const ROLE_FULL_NAME_ZH = Object.freeze(['盾兵', '骑兵', '弓兵', '术士', '龙骑士', '步兵', '牧师']);
+
+export function recordRoleProduction(sim, side, role) {
+  if ((side !== 0 && side !== 1) || !Number.isInteger(role) || role < 0 || role >= ROLE_COUNT) return false;
+  if (!Array.isArray(sim.roleProduced) || !Array.isArray(sim.roleLevel)) return false;
+  sim.roleProduced[side][role] = (sim.roleProduced[side][role] ?? 0) + 1;
+  const produced = sim.roleProduced[side][role];
+  const prevLv = Math.max(1, Math.min(ROLE_MASTERY_MAX_LEVEL, sim.roleLevel[side][role] ?? 1));
+  const newLv = getRoleMasteryLevel(role, produced);
+  if (newLv <= prevLv) return false;
+
+  sim.roleLevel[side][role] = newLv;
+  const prevHpMult = getRoleMasteryBonus(role, prevLv).hpMult ?? 1;
+  const nextBonus = getRoleMasteryBonus(role, newLv);
+  const nextHpMult = nextBonus.hpMult ?? 1;
+  const hpRatio = nextHpMult / Math.max(0.01, prevHpMult);
+  const rewardSp = nextBonus.rewardSp ?? 0;
+  const buffSeconds = nextBonus.buffSeconds ?? 0;
+  const capstoneZh = nextBonus.capstoneZh || '';
+
+  if (rewardSp > 0) {
+    sim._addStrategyPoints(side, rewardSp);
+  }
+
+  const team = side === 0 ? sim.leftTeam : sim.rightTeam;
+  const promoted = [];
+  let anchorUnit = null;
+  for (let i = 0; i < TEAM_SIZE; i++) {
+    const unit = team[i];
+    if (!unit.alive || unit.role !== role || !isUnitMasteryEligible(unit)) continue;
+    unit.roleLevel = newLv;
+    const prevMax = unit.maxHp;
+    const nextMax = Math.max(1, Math.round(prevMax * hpRatio));
+    unit.hp = Math.min(nextMax, unit.hp + Math.max(0, nextMax - prevMax));
+    unit.maxHp = nextMax;
+    unit.healFlash = Math.max(unit.healFlash, 0.55);
+    if (buffSeconds > 0) {
+      unit.hasteTimer = Math.max(unit.hasteTimer || 0, buffSeconds);
+    }
+    promoted.push(unit);
+    if (!anchorUnit || (side === 0 ? unit.x > anchorUnit.x : unit.x < anchorUnit.x)) {
+      anchorUnit = unit;
+    }
+  }
+
+  const gateX = sim.getCastleX(side === 0);
+  const anchorX = anchorUnit ? anchorUnit.x : gateX;
+  const anchorY = anchorUnit ? sim._hitY(anchorUnit) : (sim.terrainY[clampCol(gateX)] - 16.0);
+  const anchorLane = anchorUnit ? (anchorUnit.laneOffset + anchorUnit.tornado.drift) : 0;
+  const meta = ROLE_META[role];
+  const fullNameZh = ROLE_FULL_NAME_ZH[role] || meta.nameZh;
+  sim._addPopup(anchorX, anchorY - 26.0, `${fullNameZh} Lv.${newLv}!`);
+
+  const promotedUnits = promoted
+    .sort((a, b) => (side === 0 ? b.x - a.x : a.x - b.x))
+    .slice(0, 6)
+    .map((u) => ({
+      x: u.x,
+      y: sim._hitY(u),
+      laneOffset: u.laneOffset + u.tornado.drift,
+    }));
+
+  sim._emit('role_level_up', {
+    side,
+    role,
+    roleKey: meta.key,
+    roleNameZh: fullNameZh,
+    level: newLv,
+    prevLevel: prevLv,
+    title: ROLE_MASTERY_TITLES[newLv - 1],
+    produced,
+    summaryZh: nextBonus.summaryZh,
+    rewardSp,
+    buffSeconds,
+    capstoneZh,
+    x: anchorX,
+    y: anchorY,
+    laneOffset: anchorLane,
+    promotedUnits,
+  });
+  return true;
+}
+
+export function initializeUnit(sim, a, role, isLeft, x, opts = {}) {
   resetUnit(a);
   a.role = role;
   a.x = x;
@@ -357,9 +451,15 @@ export function initializeUnit(sim, a, role, isLeft, x) {
   a.laneOffset = LANE_OFFSETS[sim._nextRand() % 4];
   a.targetX = isLeft ? RALLY_X[role] : GAME_WIDTH - RALLY_X[role];
   const side = isLeft ? 0 : 1;
+  const applyRoleMastery = opts?.applyRoleMastery !== false;
   a.level = sim.unitLevel[side];
+  a.roleLevel = applyRoleMastery
+    ? Math.max(1, Math.min(ROLE_MASTERY_MAX_LEVEL, sim.roleLevel?.[side]?.[role] ?? 1))
+    : 1;
   a.spawnSerial = ++sim.spawnSerial;
-  a.hp = sim._unitMaxHp(UNIT_HP[role], side);
+  const baseMaxHp = sim._unitMaxHp(UNIT_HP[role], side);
+  const masteryHpMult = a.roleLevel > 1 ? (getRoleMasteryBonus(role, a.roleLevel).hpMult ?? 1) : 1;
+  a.hp = Math.max(1, Math.round(baseMaxHp * masteryHpMult));
   a.maxHp = a.hp;
   a.reloadTimer = 0.45 + sim._randUnit() * 1.4;
   a.healCooldown = 2.8 + sim._randUnit();
@@ -412,7 +512,7 @@ export function initializeUnit(sim, a, role, isLeft, x) {
 export function initializeGuard(sim, unit, isLeft, position) {
   const offset = position === 0 ? -10.0 : 10.0;
   const x = sim.getCastleX(isLeft) + (isLeft ? offset : -offset);
-  sim._initializeUnit(unit, Role.Bow, isLeft, x);
+  sim._initializeUnit(unit, Role.Bow, isLeft, x, { applyRoleMastery: false });
   unit.arrowElement = ArrowKind.Normal;
   unit.garrisonSlot = position;
   unit.laneOffset = 0;
@@ -503,6 +603,7 @@ export function updateReinforcements(sim, dt) {
       sim._initializeUnit(slot, readyRole, side === 0, side === 0 ? spawnX : GAME_WIDTH - spawnX);
       slot.deployDust = 0.1;
       sim.recruited[side]++;
+      sim._recordRoleProduction(side, readyRole);
       allyCount[readyRole]++;
       alive++;
       sim.training[side][readyRole].active = false;

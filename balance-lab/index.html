@@ -7,19 +7,42 @@
   <title>PixelWar 平衡性压测台</title>
   <link rel="stylesheet" href="./balance.css?v=1798069024" />
   <script type="importmap">
-    {
+        {
       "imports": {
-        "./balance-page.js": "./balance-page.js?v=1798087445",
-        "./suites.js": "./suites.js?v=1798087713",
-        "./sim-harness.js": "./sim-harness.js?v=1798090728",
+        "./balance-page.js": "./balance-page.js?v=1798216824",
+        "./suites.js": "./suites.js?v=1798216731",
+        "./sim-harness.js": "./sim-harness.js?v=1798216731",
         "./rework-config.js": "./rework-config.js?v=1798088990",
         "./balance-worker.js": "./balance-worker.js?v=1798069024",
-        "../src/simulation.js": "../src/simulation.js?v=1798090936",
+        "../src/simulation.js": "../src/simulation.js?v=1798255642",
         "../src/balance-rules.js": "../src/balance-rules.js?v=1798090728",
-        "../src/constants.js": "../src/constants.js?v=1798090724",
-        "../src/commanders.js": "../src/commanders.js?v=1798049869",
-        "../src/commander-ai.js": "../src/commander-ai.js?v=1798090951",
-        "../src/commander-runtime.js": "../src/commander-runtime.js?v=1798090951"
+        "../src/constants.js": "../src/constants.js?v=1798212239",
+        "../src/commanders.js": "../src/commanders.js?v=1798170786",
+        "../src/commander-ai.js": "../src/commander-ai.js?v=1798170786",
+        "../src/commander-runtime.js": "../src/commander-runtime.js?v=1798216446",
+        "../src/simulation/combat.js": "../src/simulation/combat.js?v=1798256521",
+        "../src/simulation/dragon.js": "../src/simulation/dragon.js?v=1798182593",
+        "../src/simulation/economy.js": "../src/simulation/economy.js?v=1798183413",
+        "../src/simulation/projectiles.js": "../src/simulation/projectiles.js?v=1798221218",
+        "../src/simulation/state.js": "../src/simulation/state.js?v=1798255616",
+        "../src/simulation/strategies.js": "../src/simulation/strategies.js?v=1798182594",
+        "../src/simulation/terrain.js": "../src/simulation/terrain.js?v=1798251752",
+        "../src/simulation/units.js": "../src/simulation/units.js?v=1798256521",
+        "../src/simulation/weather.js": "../src/simulation/weather.js?v=1798255840",
+        "../src/commanders/ai-formations.js": "../src/commanders/ai-formations.js?v=1798170786",
+        "../src/commanders/ai-planner.js": "../src/commanders/ai-planner.js?v=1798170786",
+        "../src/commanders/ai-profiles-arcane.js": "../src/commanders/ai-profiles-arcane.js?v=1798170786",
+        "../src/commanders/ai-profiles-martial.js": "../src/commanders/ai-profiles-martial.js?v=1798170786",
+        "../src/commanders/ai-snapshot.js": "../src/commanders/ai-snapshot.js?v=1798170786",
+        "../src/commanders/roster-arcane.js": "../src/commanders/roster-arcane.js?v=1798170786",
+        "../src/commanders/roster-martial.js": "../src/commanders/roster-martial.js?v=1798170786",
+        "../src/commanders/runtime-events.js": "../src/commanders/runtime-events.js?v=1798170786",
+        "../src/commanders/runtime-helpers.js": "../src/commanders/runtime-helpers.js?v=1798175903",
+        "../src/commanders/runtime-modifiers.js": "../src/commanders/runtime-modifiers.js?v=1798170786",
+        "../src/commanders/hero-ai.js": "../src/commanders/hero-ai.js?v=1798253985",
+        "../src/commanders/runtime-skills.js": "../src/commanders/runtime-skills.js?v=1798216446",
+        "../src/commanders/runtime-specs.js": "../src/commanders/runtime-specs.js?v=1798216422",
+        "../src/commanders/svg.js": "../src/commanders/svg.js?v=1798170786"
       }
     }
   </script>
@@ -112,6 +135,10 @@
           <label class="inline">
             <input type="checkbox" id="targeted-schedule" />
             套件五使用 8 组重点对阵
+          </label>
+          <label class="inline">
+            <input type="checkbox" id="hero-descent-enabled" />
+            统帅亲征下场（实验）
           </label>
         </div>
         <div class="controls-row">

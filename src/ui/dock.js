@@ -15,6 +15,7 @@ import {
   CAMERA_PRESETS,
   COMMANDER_BY_ID,
   el,
+  getSafeRoleMasteryStatus,
   MAGIC_ELEMENTS,
   makeBtn,
   makeSelect,
@@ -96,6 +97,7 @@ export function buildBottomDock(ctx) {
     const btn = makeBtn(p.label, p.key, p.id === 'smart' ? 'active' : '', () => {
       handlers.onCameraPreset?.(p.id);
     });
+    if (p.title) btn.title = p.title;
     cameraButtons.set(p.id, btn);
     camGroup.appendChild(btn);
   }
@@ -184,6 +186,8 @@ export function buildBottomDock(ctx) {
   const tacticalBtn = makeBtn('展开', null, 'dock-collapse', () => ctx.onToggleTactics?.());
   tacticalBtn.setAttribute('aria-controls', 'tactical-dock');
   tacticalBtn.title = '展开或收起战术面板';
+  const codexBtn = makeBtn('图鉴', null, 'dock-codex', () => ctx.onOpenCodex?.());
+  codexBtn.title = '打开统帅图鉴与七兵种相克参数';
   const settingsBtn = makeBtn('菜单', null, 'dock-menu', () => ctx.onOpenMenu?.());
 
   const cameraSelect = makeSelect('战场视角', CAMERA_PRESETS.map((p) => [p.id, p.label]));
@@ -226,7 +230,7 @@ export function buildBottomDock(ctx) {
   dragonBuffTrack.appendChild(dragonBuffFill);
   dragonBuffBadge.append(dragonBuffIcon, dragonBuffContent, dragonBuffTrack);
 
-  toggleGroup.append(autoAiBtn, resetBtn, settingsBtn);
+  toggleGroup.append(autoAiBtn, resetBtn, codexBtn, settingsBtn);
   const transportGroup = el('div', 'control-group dock-transport');
   transportGroup.append(pauseBtn, speedGroup);
   const primaryRow = el('div', 'dock-action-row');
@@ -360,6 +364,7 @@ export function buildBottomDock(ctx) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = `recruit-card ${def.cls} locked`;
+    card.dataset.masteryLevel = '1';
     card.title = `${def.title} (${hotkey}) · 人口 ${meta.populationCost} · 训练 ${meta.trainingTime}s`;
 
     const topRow = el('div', 'recruit-top');
@@ -368,21 +373,35 @@ export function buildBottomDock(ctx) {
       createIcon(ROLE_ICONS[def.role], 'mc-icon recruit-icon'),
       el('span', 'recruit-name', def.title),
     );
+    const lvBadge = el('span', 'recruit-lv-badge lv-1', 'Lv.1');
     const hotkeySpan = el('span', 'recruit-hotkey', hotkey);
-    topRow.append(roleWrap, hotkeySpan);
+    topRow.append(roleWrap, lvBadge, hotkeySpan);
 
     const metaRow = el('div', 'recruit-meta');
     const costSpan = el('span', 'recruit-cost', `人口 ${meta.populationCost}`);
     const countSpan = el('span', 'recruit-count', '0/0');
     metaRow.append(costSpan, countSpan);
 
+    const expRow = el('div', 'recruit-exp-row');
+    const expText = el('span', 'recruit-exp-text', '经验 0/0');
+    const expTrack = el('div', 'recruit-exp-track');
+    const expFill = el('div', 'recruit-exp-fill');
+    expTrack.appendChild(expFill);
+    expRow.append(expText, expTrack);
+
     const statusSpan = el('div', 'recruit-status', '待命');
     const progressBar = el('div', 'recruit-progress-bar');
 
-    card.append(topRow, metaRow, statusSpan, progressBar);
+    card.append(topRow, metaRow, expRow, statusSpan, progressBar);
     card.addEventListener('click', () => handlers.onRecruitUnit?.(def.role));
+    const showTip = () => ctx.showRoleMasteryTooltip?.(0, def.role, card, false);
+    const hideTip = () => ctx.hideTooltip?.();
+    card.addEventListener('mouseenter', showTip);
+    card.addEventListener('mouseleave', hideTip);
+    card.addEventListener('focus', showTip);
+    card.addEventListener('blur', hideTip);
     recruitGrid.appendChild(card);
-    recruitCards.push({ role: def.role, card, countSpan, statusSpan, progressBar });
+    recruitCards.push({ role: def.role, card, lvBadge, expText, expFill, countSpan, statusSpan, progressBar });
   }
 
   const recruitQueueRow = el('div', 'recruit-queue-row is-empty');
@@ -706,6 +725,16 @@ export function updateRecruitPanel(ui, sim) {
   const leftOrders = sim.training?.[0];
   for (let i = 0; i < ui.recruitCards.length; i++) {
     const entry = ui.recruitCards[i];
+    const mastery = getSafeRoleMasteryStatus(sim, 0, entry.role);
+    const lv = mastery.level || 1;
+    if (entry.card.dataset.masteryLevel !== String(lv)) {
+      entry.card.dataset.masteryLevel = String(lv);
+    }
+    setText(entry.lvBadge, `Lv.${lv}`);
+    setClassName(entry.lvBadge, `recruit-lv-badge lv-${lv}`);
+    setText(entry.expText, mastery.isMax ? 'MAX' : `经验 ${mastery.produced}/${mastery.nextThreshold}`);
+    setWidth(entry.expFill, mastery.isMax ? 100 : Math.max(0, Math.min(100, (mastery.progress || 0) * 100)));
+
     const status = sim.getRecruitStatus?.(0, entry.role);
     if (!status) continue;
     const order = leftOrders?.[entry.role];

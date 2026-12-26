@@ -13,46 +13,109 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
   <title>PixelWar 像素攻城</title>
-  <link rel="stylesheet" href="./src/styles.css?v=1798167561" />
+  <link rel="stylesheet" href="./src/styles.css?v=1798254292" />
+  <link rel="stylesheet" href="./src/commanders.css?v=1798183000" />
   <script type="importmap">
-    {
+        {
       "imports": {
         "three": "./assets/vendor/three/three.module.min.js",
         "three/addons/": "./assets/vendor/three/addons/",
-        "./src/main.js": "./src/main.js?v=1798165619",
-        "./src/scene3d.js": "./src/scene3d.js?v=1798167561",
-        "./src/models3d.js": "./src/models3d.js?v=1798168197",
-        "./src/vfx3d.js": "./src/vfx3d.js?v=1798168197",
-        "./src/simulation.js": "./src/simulation.js?v=1798168197",
-        "./src/ui.js": "./src/ui.js?v=1798167561",
-        "./src/constants.js": "./src/constants.js?v=1798167561",
+        "./src/main.js": "./src/main.js?v=1798184367",
+        "./src/scene3d.js": "./src/scene3d.js?v=1798216463",
+        "./src/models3d.js": "./src/models3d.js?v=1798170786",
+        "./src/vfx3d.js": "./src/vfx3d.js?v=1798170786",
+        "./src/simulation.js": "./src/simulation.js?v=1798255642",
+        "./src/ui.js": "./src/ui.js?v=1798222376",
+        "./src/constants.js": "./src/constants.js?v=1798212239",
         "./src/balance-rules.js": "./src/balance-rules.js?v=1798090728",
-        "./src/commanders.js": "./src/commanders.js?v=1798049869",
-        "./src/commander-ai.js": "./src/commander-ai.js?v=1798090951",
+        "./src/commanders.js": "./src/commanders.js?v=1798170786",
+        "./src/commander-ai.js": "./src/commander-ai.js?v=1798170786",
         "./src/commander-avatars3d.js": "./src/commander-avatars3d.js?v=1798091657",
-        "./src/commander-castles3d.js": "./src/commander-castles3d.js?v=1798046797",
-        "./src/commander-runtime.js": "./src/commander-runtime.js?v=1798133282",
-        "./src/audio.js": "./src/audio.js?v=1798168197",
-        "./src/icons.js": "./src/icons.js?v=1798133281"
+        "./src/commander-castles3d.js": "./src/commander-castles3d.js?v=1798170786",
+        "./src/commander-runtime.js": "./src/commander-runtime.js?v=1798216446",
+        "./src/audio.js": "./src/audio.js?v=1798182983",
+        "./src/icons.js": "./src/icons.js?v=1798178051",
+        "./src/simulation/combat.js": "./src/simulation/combat.js?v=1798256521",
+        "./src/simulation/dragon.js": "./src/simulation/dragon.js?v=1798182593",
+        "./src/simulation/economy.js": "./src/simulation/economy.js?v=1798183413",
+        "./src/simulation/projectiles.js": "./src/simulation/projectiles.js?v=1798221218",
+        "./src/simulation/state.js": "./src/simulation/state.js?v=1798255616",
+        "./src/simulation/strategies.js": "./src/simulation/strategies.js?v=1798182594",
+        "./src/simulation/terrain.js": "./src/simulation/terrain.js?v=1798251752",
+        "./src/simulation/units.js": "./src/simulation/units.js?v=1798256521",
+        "./src/simulation/weather.js": "./src/simulation/weather.js?v=1798255840",
+        "./src/models3d/castle-base.js": "./src/models3d/castle-base.js?v=1798170786",
+        "./src/models3d/castle-builder-kit.js": "./src/models3d/castle-builder-kit.js?v=1798170786",
+        "./src/models3d/castle-profiles.js": "./src/models3d/castle-profiles.js?v=1798170786",
+        "./src/models3d/castle-themes-a.js": "./src/models3d/castle-themes-a.js?v=1798170786",
+        "./src/models3d/castle-themes-b.js": "./src/models3d/castle-themes-b.js?v=1798170786",
+        "./src/models3d/castle-update.js": "./src/models3d/castle-update.js?v=1798170786",
+        "./src/models3d/dragon-boss.js": "./src/models3d/dragon-boss.js?v=1798170786",
+        "./src/models3d/palette-textures.js": "./src/models3d/palette-textures.js?v=1798170786",
+        "./src/models3d/projectiles.js": "./src/models3d/projectiles.js?v=1798170786",
+        "./src/models3d/props-siege.js": "./src/models3d/props-siege.js?v=1798170786",
+        "./src/models3d/unit-factory.js": "./src/models3d/unit-factory.js?v=1798211297",
+        "./src/models3d/unit-update.js": "./src/models3d/unit-update.js?v=1798211297",
+        "./src/models3d/units-melee.js": "./src/models3d/units-melee.js?v=1798170786",
+        "./src/models3d/units-special.js": "./src/models3d/units-special.js?v=1798170786",
+        "./src/models3d/voxel-primitives.js": "./src/models3d/voxel-primitives.js?v=1798170786",
+        "./src/scene3d/atmosphere.js": "./src/scene3d/atmosphere.js?v=1798170786",
+        "./src/scene3d/camera.js": "./src/scene3d/camera.js?v=1798184386",
+        "./src/scene3d/constants.js": "./src/scene3d/constants.js?v=1798252706",
+        "./src/scene3d/entities.js": "./src/scene3d/entities.js?v=1798253860",
+        "./src/scene3d/environment.js": "./src/scene3d/environment.js?v=1798170786",
+        "./src/scene3d/scenery-arena.js": "./src/scene3d/scenery-arena.js?v=1798252773",
+        "./src/scene3d/scenery-details.js": "./src/scene3d/scenery-details.js?v=1798252706",
+        "./src/scene3d/scoreboard.js": "./src/scene3d/scoreboard.js?v=1798170786",
+        "./src/scene3d/textures.js": "./src/scene3d/textures.js?v=1798170786",
+        "./src/scene3d/world-life.js": "./src/scene3d/world-life.js?v=1798252706",
+        "./src/vfx3d/atmosphere.js": "./src/vfx3d/atmosphere.js?v=1798170786",
+        "./src/vfx3d/dragon-vfx.js": "./src/vfx3d/dragon-vfx.js?v=1798170786",
+        "./src/vfx3d/events.js": "./src/vfx3d/events.js?v=1798182983",
+        "./src/vfx3d/impacts.js": "./src/vfx3d/impacts.js?v=1798170786",
+        "./src/vfx3d/primitives.js": "./src/vfx3d/primitives.js?v=1798170786",
+        "./src/vfx3d/projectiles.js": "./src/vfx3d/projectiles.js?v=1798170786",
+        "./src/vfx3d/textures.js": "./src/vfx3d/textures.js?v=1798170786",
+        "./src/commanders/ai-formations.js": "./src/commanders/ai-formations.js?v=1798170786",
+        "./src/commanders/ai-planner.js": "./src/commanders/ai-planner.js?v=1798170786",
+        "./src/commanders/ai-profiles-arcane.js": "./src/commanders/ai-profiles-arcane.js?v=1798170786",
+        "./src/commanders/ai-profiles-martial.js": "./src/commanders/ai-profiles-martial.js?v=1798170786",
+        "./src/commanders/ai-snapshot.js": "./src/commanders/ai-snapshot.js?v=1798170786",
+        "./src/commanders/roster-arcane.js": "./src/commanders/roster-arcane.js?v=1798170786",
+        "./src/commanders/roster-martial.js": "./src/commanders/roster-martial.js?v=1798170786",
+        "./src/commanders/runtime-events.js": "./src/commanders/runtime-events.js?v=1798170786",
+        "./src/commanders/runtime-helpers.js": "./src/commanders/runtime-helpers.js?v=1798175903",
+        "./src/commanders/runtime-modifiers.js": "./src/commanders/runtime-modifiers.js?v=1798170786",
+        "./src/commanders/hero-ai.js": "./src/commanders/hero-ai.js?v=1798253985",
+        "./src/commanders/runtime-skills.js": "./src/commanders/runtime-skills.js?v=1798216446",
+        "./src/commanders/runtime-specs.js": "./src/commanders/runtime-specs.js?v=1798216422",
+        "./src/commanders/svg.js": "./src/commanders/svg.js?v=1798170786",
+        "./src/ui/commander-select.js": "./src/ui/commander-select.js?v=1798170786",
+        "./src/ui/codex.js": "./src/ui/codex.js?v=1798183000",
+        "./src/ui/dock.js": "./src/ui/dock.js?v=1798184279",
+        "./src/ui/hud.js": "./src/ui/hud.js?v=1798254292",
+        "./src/ui/overlays.js": "./src/ui/overlays.js?v=1798255616",
+        "./src/ui/shared.js": "./src/ui/shared.js?v=1798213047"
       }
     }
   </script>
   <link rel="modulepreload" href="./assets/vendor/three/three.module.min.js" />
-  <link rel="modulepreload" href="./src/main.js?v=1798165619" />
-  <link rel="modulepreload" href="./src/scene3d.js?v=1798167561" />
-  <link rel="modulepreload" href="./src/models3d.js?v=1798168197" />
-  <link rel="modulepreload" href="./src/vfx3d.js?v=1798168197" />
-  <link rel="modulepreload" href="./src/simulation.js?v=1798168197" />
-  <link rel="modulepreload" href="./src/ui.js?v=1798167561" />
-  <link rel="modulepreload" href="./src/constants.js?v=1798167561" />
+  <link rel="modulepreload" href="./src/main.js?v=1798184367" />
+  <link rel="modulepreload" href="./src/scene3d.js?v=1798216463" />
+  <link rel="modulepreload" href="./src/models3d.js?v=1798170786" />
+  <link rel="modulepreload" href="./src/vfx3d.js?v=1798170786" />
+  <link rel="modulepreload" href="./src/simulation.js?v=1798255642" />
+  <link rel="modulepreload" href="./src/ui.js?v=1798222376" />
+  <link rel="modulepreload" href="./src/ui/codex.js?v=1798183000" />
+  <link rel="modulepreload" href="./src/constants.js?v=1798212239" />
   <link rel="modulepreload" href="./src/balance-rules.js?v=1798090728" />
-  <link rel="modulepreload" href="./src/commanders.js?v=1798049869" />
-  <link rel="modulepreload" href="./src/commander-ai.js?v=1798090951" />
+  <link rel="modulepreload" href="./src/commanders.js?v=1798170786" />
+  <link rel="modulepreload" href="./src/commander-ai.js?v=1798170786" />
   <link rel="modulepreload" href="./src/commander-avatars3d.js?v=1798091657" />
-  <link rel="modulepreload" href="./src/commander-castles3d.js?v=1798046797" />
-  <link rel="modulepreload" href="./src/commander-runtime.js?v=1798133282" />
-  <link rel="modulepreload" href="./src/audio.js?v=1798168197" />
-  <link rel="modulepreload" href="./src/icons.js?v=1798133281" />
+  <link rel="modulepreload" href="./src/commander-castles3d.js?v=1798170786" />
+  <link rel="modulepreload" href="./src/commander-runtime.js?v=1798216446" />
+  <link rel="modulepreload" href="./src/audio.js?v=1798182983" />
+  <link rel="modulepreload" href="./src/icons.js?v=1798178051" />
 </head>
 <body>
   <div id="canvas-container" aria-label="PixelWar 像素攻城 · 3D 方块世界战场"></div>

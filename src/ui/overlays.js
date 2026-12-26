@@ -44,7 +44,10 @@ export function buildPauseOverlay(handlers) {
   const pauseSettingsBtn = el('button', 'overlay-btn', '菜单与存档');
   pauseSettingsBtn.type = 'button';
   pauseSettingsBtn.addEventListener('click', () => handlers.onOpenMenu?.());
-  pauseActions.append(pauseResumeBtn, pauseSettingsBtn, pauseResetBtn);
+  const pauseCodexBtn = el('button', 'overlay-btn', '统帅图鉴');
+  pauseCodexBtn.type = 'button';
+  pauseCodexBtn.addEventListener('click', () => handlers.onOpenCodex?.());
+  pauseActions.append(pauseResumeBtn, pauseCodexBtn, pauseSettingsBtn, pauseResetBtn);
   pauseCard.append(pauseBadge, pauseTitle, pauseSubtitle, pauseActions);
   pauseOverlay.appendChild(pauseCard);
   return pauseOverlay;
@@ -146,8 +149,13 @@ export function buildTitleOverlay(handlers) {
     titleRoster.appendChild(slot);
   }
   const titleActions = el('div', 'title-actions');
+  const titleBtnRow = el('div', 'title-btn-row');
   const titleStartBtn = el('button', 'overlay-btn primary title-start-btn', '开始');
   titleStartBtn.type = 'button';
+  const titleCodexBtn = el('button', 'overlay-btn title-codex-btn', '统帅图鉴');
+  titleCodexBtn.type = 'button';
+  titleCodexBtn.addEventListener('click', () => handlers.onOpenCodex?.());
+  titleBtnRow.append(titleStartBtn, titleCodexBtn);
   const titleAudioLabel = el('label', 'title-audio-option');
   const titleAudioCheck = document.createElement('input');
   titleAudioCheck.type = 'checkbox';
@@ -156,7 +164,7 @@ export function buildTitleOverlay(handlers) {
   titleStartBtn.addEventListener('click', () => {
     handlers.onStartGame?.(titleAudioCheck.checked);
   });
-  titleActions.append(titleStartBtn, titleAudioLabel);
+  titleActions.append(titleBtnRow, titleAudioLabel);
   titleCard.append(
     makeCrest(titleDecorPool[leftIdx], 'left'),
     makeCrest(titleDecorPool[rightIdx], 'right'),
@@ -174,7 +182,7 @@ export function buildTitleOverlay(handlers) {
   return { titleOverlay, titleStartBtn, titleAudioCheck };
 }
 
-export function buildMenu(controls, handlers, closeMenu) {
+export function buildMenu(controls, handlers, closeMenu, onOpenCodex) {
   const dialog = el('dialog', 'settings-dialog');
   dialog.setAttribute('aria-labelledby', 'settings-title');
   const header = el('header', 'settings-header');
@@ -208,8 +216,12 @@ export function buildMenu(controls, handlers, closeMenu) {
   const load = makeBtn('读取存档', null, '', () => {
     if (handlers.onLoadGame?.() !== false) closeMenu();
   });
+  const openCodexBtn = makeBtn('统帅图鉴', null, '', () => {
+    closeMenu();
+    onOpenCodex?.();
+  });
   const saveRow = el('div', 'settings-actions');
-  saveRow.append(startCampaign, save, load);
+  saveRow.append(startCampaign, openCodexBtn, save, load);
   game.append(settingField('难度', difficulty), settingField('左席统帅', playerCmd), settingField('右席统帅', enemyCmd), saveRow);
 
   const sandbox = section('自定义沙盒');
@@ -226,9 +238,8 @@ export function buildMenu(controls, handlers, closeMenu) {
   const right = populationInput('右席人口');
   const weather = makeSelect('天气', [[-1, '随机'], ...Object.entries(WEATHER_LABELS).map(([id, info]) => [id, info.text])]);
   const terrain = makeSelect('地形', [['random', '随机'], ['flat', '平地'], ...TERRAIN_PROFILES]);
-  const boss = makeSelect('飞龙 Boss', [['auto', '按回合出现'], ['on', '开启'], ['off', '关闭']]);
   const sandboxForm = el('div', 'settings-form');
-  sandboxForm.append(settingField('左席人口', left), settingField('右席人口', right), settingField('天气', weather), settingField('地形', terrain), settingField('Boss', boss));
+  sandboxForm.append(settingField('左席人口', left), settingField('右席人口', right), settingField('天气', weather), settingField('地形', terrain));
   const sandboxActions = el('div', 'settings-actions');
   const startSandbox = makeBtn('开启新沙盒', null, 'primary', () => {
     const config = {
@@ -236,7 +247,6 @@ export function buildMenu(controls, handlers, closeMenu) {
       rightCount: Math.max(5, Math.min(TEAM_SIZE, Number(right.value) || TEAM_SIZE)),
       weather: Number(weather.value),
       terrain: terrain.value,
-      boss: boss.value,
     };
     handlers.onStartSandbox?.(config);
     closeMenu();
@@ -256,7 +266,7 @@ export function buildMenu(controls, handlers, closeMenu) {
   vision.appendChild(deviceActions);
 
   const guide = section('玩法指南');
-  const guideText = el('p', 'settings-guide', '开启自动指挥时，左席统帅会自动招募部队并施放谋略；按 M 或点击开关可切至手动模式。军令、阵型和兵种属性可在战术面板调整。谋略点同时用于战术与升级，注意公共冷却。沙盒可自定义战场。');
+  const guideText = el('p', 'settings-guide', '开启自动指挥时，左席统帅会自动招募部队并施放谋略；按 M 或点击开关可切至手动模式（整体游戏速度自动减半，方便手动操作）。军令、阵型和兵种属性可在战术面板调整。谋略点同时用于战术与升级，注意公共冷却。每回合内持续训练同一兵种会累积经验并自动晋升 Lv.2 精锐 / Lv.3 传奇（与军团升级乘算叠加，晋升奖励谋略点，Lv.3 附带限时攻速强化与专属绝技）。沙盒可自定义战场。');
   const keys = el('p', 'settings-guide', '鼠标拖动、触屏拖动或方向键旋转视角（Shift+方向键平移/缩放），滚轮或双指缩放；Alt+1~5 切换镜头（AI 模式下也可直接按 1~5），Space 暂停，M 切换 AI/手动，Z/X/C/V 使用战场技能，Shift+T 切换天气，Shift+R 重开；手动模式下 A/S/D/F/G 生产部队，1~9、Q~P、K/L/N 释放谋略。');
   const reference = el('details', 'guide-reference');
   reference.appendChild(el('summary', '', '查看所有谋略说明'));
@@ -284,7 +294,7 @@ export function buildMenu(controls, handlers, closeMenu) {
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeMenu();
     }
   });
-  return { dialog, close, difficulty, playerCmd, enemyCmd, save, load, stopSandbox, left, right, weather, terrain, boss, actualQuality, stats, recentHeading, recentStats, notice };
+  return { dialog, close, difficulty, playerCmd, enemyCmd, save, load, stopSandbox, left, right, weather, terrain, actualQuality, stats, recentHeading, recentStats, notice };
 }
 
 export function updateMenuState(ui, sim, uiState) {
@@ -300,7 +310,6 @@ export function updateMenuState(ui, sim, uiState) {
       setValue(menu.right, sim.sandboxConfig.rightCount);
       setValue(menu.weather, sim.sandboxConfig.weather);
       setValue(menu.terrain, sim.sandboxConfig.terrain);
-      setValue(menu.boss, sim.sandboxConfig.boss);
     }
   }
   const activeQuality = uiState.activeQuality || uiState.effectiveQuality;

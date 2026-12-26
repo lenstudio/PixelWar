@@ -40,6 +40,7 @@ export function updateAirdrop(sim, dt) {
     drop.reward = sim._nextRand() % AIRDROP_REWARDS.length;
     drop.timer = AIRDROP_DESCENT;
     sim._showBanner(`空投来袭 · ${sim.getAirdropRewardName()}`, 2);
+    sim._emit('airdrop_incoming', { x: drop.x });
     return;
   }
   if (drop.phase === 'falling') {
@@ -47,6 +48,7 @@ export function updateAirdrop(sim, dt) {
     drop.phase = 'landed';
     drop.timer = 22;
     sim._addParticles(drop.x, sim.terrainY[clampCol(drop.x)] - 3, 8);
+    sim._emit('airdrop_land', { x: drop.x });
   }
   if (drop.timer <= 0) {
     sim.airdrop = { ...createAirdrop(), timer: 28 };
@@ -74,12 +76,16 @@ export function updateAirdrop(sim, dt) {
   sim.reservePopulation[side] = Math.min(POOL_CAP, sim.reservePopulation[side] + reward.reserve);
   sim._showBanner(`${sim.getCommanderName(side)}夺取空投 · ${reward.name}`, 2.4);
   sim._addParticles(drop.x, sim.terrainY[clampCol(drop.x)] - 12, 12);
+  sim._emit('airdrop_captured', { side, x: drop.x });
   sim.airdrop = { ...createAirdrop(), timer: 28 };
 }
 
 export function updateForestSign(sim) {
   const sign = sim.forestSign;
-  if (sign.phase === 'forest' && sign.dropAt >= 0 && sim.battleTime >= sign.dropAt) sign.phase = 'flying';
+  if (sign.phase === 'forest' && sign.dropAt >= 0 && sim.battleTime >= sign.dropAt) {
+    sign.phase = 'flying';
+    sim._emit('forest_sign_fly', { x: sign.x });
+  }
   if (sign.phase === 'flying' && sim.battleTime >= sign.dropAt + FOREST_SIGN_FLIGHT_TIME) {
     sign.phase = 'landed';
     sim._emit('hit', { x: sign.x, y: sim.terrainY[clampCol(sign.x)] });
@@ -96,6 +102,7 @@ export function damageForestSign(sim, damage, x, y, radius, laneOffset = 0) {
   if (sign.hp === 0) {
     sign.phase = 'broken';
     sign.brokenAt = sim.battleTime;
+    sim._emit('forest_sign_break', { x: sign.x, y: ground });
   }
   return true;
 }
@@ -397,16 +404,25 @@ export function unitGroundY(sim, unit) {
 export function terrainMoveSpeed(sim, a, direction) {
   const x = clampCol(a.x);
   const ahead = clampCol(x + direction * 2);
-  const slope = sim.terrainY[ahead] - sim.terrainY[x];
+  const span = Math.abs(ahead - x);
+  // In simulation coordinates, smaller terrainY is higher elevation.
+  const slope = span > 0 ? (sim.terrainY[ahead] - sim.terrainY[x]) / span : 0;
+  // Continuous slope factor: uphill slows down proportionally (floored at 0.5x so steep slopes never trap units),
+  // downhill speeds up smoothly (capped at 1.25x).
+  const slopeFactor = slope < 0
+    ? Math.max(0.5, 1.0 + slope * 0.25)
+    : slope > 0
+      ? Math.min(1.25, 1.0 + slope * 0.125)
+      : 1.0;
   const speed = (a.isTroll ? 26.0 : MOVE_SPEED[a.role]) * sim._moveMultiplier(a);
-  let base = speed * (slope < 0 ? 0.75 : slope > 0 ? 1.25 : 1.0) / ROAD_STRETCH;
+  let base = speed * slopeFactor / ROAD_STRETCH;
   if (sim._reworkCfg && (a._bMoveBuffTimer || 0) > 0) {
     base *= sim._reworkCfg.priest.moveSpdMult;
   }
-  return base;
+  return Math.max(0.5, base);
 }
 
-export function earthWallBetween(sim, fromX, toX, clearance = 0) {
+export function earthWallBetween(sim, fromX, toX, clearance = 0, unit = null) {
   const distance = Math.abs(toX - fromX);
   if (distance === 0) return null;
   const direction = Math.sign(toX - fromX);
@@ -415,8 +431,10 @@ export function earthWallBetween(sim, fromX, toX, clearance = 0) {
   for (const wall of sim.covers) {
     if (!wall.isEarthWall || wall.hp <= 0) continue;
     const offset = (wall.x - fromX) * direction;
-    // A wall that rose around a unit lets it step out on its own side.
-    if (offset > 0 && offset <= nearestDistance) {
+    // A wall that rose around a unit lets it step out on its own side,
+    // while preventing units on or before the wall center from clipping through.
+    const sameCenterBlocked = offset === 0 && (!unit || direction === (unit.leftSide ? 1 : -1));
+    if ((offset > 0 || sameCenterBlocked) && offset <= nearestDistance) {
       nearest = wall;
       nearestDistance = offset;
     }
@@ -426,7 +444,7 @@ export function earthWallBetween(sim, fromX, toX, clearance = 0) {
 
 export function moveGroundUnit(sim, unit, toX) {
   const clearance = unit.isTroll ? 6 : unit.role === Role.Cavalry ? 4 : 3;
-  const wall = sim._earthWallBetween(unit.x, toX, clearance);
+  const wall = sim._earthWallBetween(unit.x, toX, clearance, unit);
   if (!wall) {
     unit.x = toX;
     return null;
@@ -449,5 +467,8 @@ export function attackEarthWall(sim, unit, wall) {
   unit.attackFlash = 0.24;
   unit.reloadTimer = ATTACK_INTERVAL[unit.role];
   sim._emit('element_impact', { element: MagicElement.Earth, x: wall.x, y, laneOffset: unit.laneOffset });
-  if (wall.hp === 0) sim._addPopup(wall.x, y - 15, '土墙崩塌！');
+  if (wall.hp === 0) {
+    sim._addPopup(wall.x, y - 15, '土墙崩塌！');
+    sim._emit('cover_break', { x: wall.x, y });
+  }
 }

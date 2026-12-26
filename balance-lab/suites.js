@@ -216,6 +216,7 @@ export function buildTasksForSuites(selectedSuites, options = {}) {
   const dt = Number(options.dt) > 0 ? Number(options.dt) : 0.05;
   const focusCommander = options.focusCommander || '';
   const bossMode = ['auto', 'on', 'off'].includes(options.bossMode) ? options.bossMode : 'auto';
+  const heroDescentEnabled = Boolean(options.heroDescentEnabled);
   const reworkConfig = getReworkConfig(options.rulesMode);
   const rulesMode = reworkConfig?.id ?? 'baseline';
   const terrains = TERRAIN_PROFILES.map(([id]) => id);
@@ -234,6 +235,7 @@ export function buildTasksForSuites(selectedSuites, options = {}) {
       rulesMode,
       boss,
       roundNum,
+      heroDescentEnabled,
     });
   };
 

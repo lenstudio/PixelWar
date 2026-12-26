@@ -25,11 +25,32 @@ function fmtStatus(s) {
 
 const API = './api.php';
 const autoPage = Boolean(document.getElementById('auto-run-list'));
-const counterplayPage = autoPage && new URLSearchParams(location.search).get('plan') === 'counterplay';
-const LS_CLIENT_ID = counterplayPage ? 'bl_counterplay_client_id' : autoPage ? 'bl_auto_client_id' : 'bl_client_id';
-const LS_PENDING = counterplayPage ? 'bl_counterplay_pending_submissions' : autoPage ? 'bl_auto_pending_submissions' : 'bl_pending_submissions';
-const LS_AUTO_QUEUE = counterplayPage ? 'bl_counterplay_queue' : 'bl_auto_queue';
-const autoPlan = (counterplayPage ? [
+const autoPlanParam = autoPage ? new URLSearchParams(location.search).get('plan') : null;
+const counterplayPage = autoPlanParam === 'counterplay';
+const heroDescentPage = autoPlanParam === 'hero_descent';
+const LS_CLIENT_ID = heroDescentPage ? 'bl_hero_descent_client_id' : counterplayPage ? 'bl_counterplay_client_id' : autoPage ? 'bl_auto_client_id' : 'bl_client_id';
+const LS_PENDING = heroDescentPage ? 'bl_hero_descent_pending_submissions' : counterplayPage ? 'bl_counterplay_pending_submissions' : autoPage ? 'bl_auto_pending_submissions' : 'bl_pending_submissions';
+const LS_AUTO_QUEUE = heroDescentPage ? 'bl_hero_descent_queue' : counterplayPage ? 'bl_counterplay_queue' : 'bl_auto_queue';
+const autoPlan = heroDescentPage ? [
+  {
+    label: '对照 · 关闭统帅亲征',
+    options: {
+      rulesMode: 'rework_v6', focusCommander: '', commanderRounds: 4,
+      bossMode: 'auto', pairedCommanderRounds: true, recordFormationOrders: false,
+      targetedCommanderSchedule: false, counterplaySchedule: false,
+      heroDescentEnabled: false,
+    },
+  },
+  {
+    label: '实验 · 开启统帅亲征（24 统帅全测）',
+    options: {
+      rulesMode: 'rework_v6', focusCommander: '', commanderRounds: 4,
+      bossMode: 'auto', pairedCommanderRounds: true, recordFormationOrders: false,
+      targetedCommanderSchedule: false, counterplaySchedule: false,
+      heroDescentEnabled: true,
+    },
+  },
+] : (counterplayPage ? [
   { id: 'rework_v8_formation', label: 'A/A · 对照一', targeted: true },
   { id: 'rework_v8_formation', label: 'A/A · 对照二', targeted: true },
   ...COUNTERPLAY_MODES.map(({ id, label }) => ({ id, label, targeted: true })),
@@ -787,7 +808,8 @@ function getRunOptions() {
   const pairedCommanderRounds = $('paired-commander-rounds').checked;
   const recordFormationOrders = $('record-formation-orders').checked;
   const targetedCommanderSchedule = $('targeted-schedule').checked;
-  return { focusCommander, sensitivityGamesPerProbe, commanderRounds, bossMode, rulesMode, pairedCommanderRounds, pairedEconomy: pairedCommanderRounds, recordFormationOrders, targetedCommanderSchedule };
+  const heroDescentEnabled = Boolean($('hero-descent-enabled')?.checked);
+  return { focusCommander, sensitivityGamesPerProbe, commanderRounds, bossMode, rulesMode, pairedCommanderRounds, pairedEconomy: pairedCommanderRounds, recordFormationOrders, targetedCommanderSchedule, heroDescentEnabled };
 }
 
 function loadBrokkTemplate(rulesMode, label, { includeEconomy = false, recordFormationOrders = false, targeted = false } = {}) {

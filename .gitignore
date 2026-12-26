@@ -19,5 +19,7 @@ Desktop.ini
 # Dependencies
 node_modules/
 balance-lab/data/
-admin-sfx.php
 assets/sfx/bindings-backup/
+
+# 后台管理（不入库）
+admin/

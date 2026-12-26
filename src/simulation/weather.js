@@ -182,6 +182,7 @@ export function spawnTornado(sim, vortex, x, vx, life, summoned = false) {
     active: true, summoned, x, vx, radius: TORNADO_RADIUS,
     life: scaledLife, maxLife: scaledLife, dmgTimer: 0.2, phase: sim._randUnit() * Math.PI * 2,
   });
+  sim._emit('tornado_spawn', { x, summoned });
   sim._emit('gust_shift', { windTarget: vx > 0 ? 0.9 : -0.9 });
 }
 
@@ -347,11 +348,13 @@ export function announceWeather(sim, weather) {
   else if (weather === WeatherKind.Tornado) sim._showBanner('龙卷风来袭！小心被卷上天空', 1.3);
   else if (weather === WeatherKind.Dragon) sim._showBanner('巨龙来袭！巨龙已加入战场', 1.6);
   else if (weather === WeatherKind.Earthquake) sim._showBanner('地动山摇！地形持续随机升降', 1.4);
+  sim._emit('weather_change', { weather });
   if (weather === WeatherKind.Rain || weather === WeatherKind.Storm) {
     sim._emit('rain', {});
   }
-  if (weather === WeatherKind.Dragon && !sim.dragon.alive) {
+  if (weather === WeatherKind.Dragon && !sim.dragon.alive && (sim.bossSpawnCount ?? 0) < 2) {
     const hp = 6000; // boss 血量 6000（巨龙来袭天气入场同值）
+    sim.bossSpawnCount = (sim.bossSpawnCount ?? 0) + 1;
     sim.dragon = createDragonState(hp, true);
     sim._addPopup(sim.dragon.x, sim.dragon.y - 14, '巨龙降临');
     sim._emit('explosion', { x: sim.dragon.x, y: sim.dragon.y, dragonBoss: true });
@@ -359,12 +362,11 @@ export function announceWeather(sim, weather) {
 }
 
 export function pickRandomWeather(sim, currentWeather = -1) {
-  if (sim._randUnit() < 0.4) return WeatherKind.Clear;
   const candidates = WEATHER_KINDS.filter(weather =>
     weather !== WeatherKind.Clear &&
     weather !== currentWeather &&
-    !(weather === WeatherKind.Dragon && sim.dragon.alive));
-  return candidates[sim._nextRand() % candidates.length];
+    !(weather === WeatherKind.Dragon && (sim.dragon.alive || (sim.bossSpawnCount ?? 0) >= 2)));
+  return candidates.length > 0 ? candidates[sim._nextRand() % candidates.length] : WeatherKind.Clear;
 }
 
 export function canWeatherLightningHit(sim, unit) {
@@ -400,6 +402,9 @@ function updateMeteorShower(sim, dt) {
           m.vx = vx;
           m.vy = vy;
           m.radius = METEOR_EXPLOSION_RADIUS;
+          m.owner = -1;
+          m.burn = false;
+          sim._emit('meteor_fall', { x: tx });
           break;
         }
       }
@@ -427,7 +432,8 @@ function updateMeteorShower(sim, dt) {
       meteor: true,
     });
 
-    const blastTeam = (team) => {
+    const blastTeam = (team, teamSide) => {
+      if (m.owner === teamSide) return;
       for (let j = 0; j < TEAM_SIZE; j++) {
         const u = team[j];
         if (!u.alive || u.garrisonSlot >= 0) continue;
@@ -446,6 +452,10 @@ function updateMeteorShower(sim, dt) {
             sim._combatNumber(u, damage, 'damage');
           }
           u.hurtFlash = 0.28;
+          if (m.burn && u.hp > 0) {
+            if (u.burnTicks === 0) u.burnTickTimer = 1.0;
+            u.burnTicks = Math.max(u.burnTicks, 5);
+          }
           const push = u.x >= m.x ? 1.0 : -1.0;
           const nextX = Math.max(42.0, Math.min(358.0, u.x + push * 6.0 * (1.0 - dist / (m.radius + 4.0))));
           if (u.role === Role.DragonRider || u.tornado.lift >= EARTH_WALL_HEIGHT) u.x = nextX;
@@ -457,11 +467,11 @@ function updateMeteorShower(sim, dt) {
         }
       }
     };
-    blastTeam(sim.leftTeam);
-    blastTeam(sim.rightTeam);
+    blastTeam(sim.leftTeam, 0);
+    blastTeam(sim.rightTeam, 1);
 
     const blastCat = (cat) => {
-      if (!cat || !cat.alive) return;
+      if (!cat || !cat.alive || m.owner === (cat === sim.leftCatapult ? 0 : 1)) return;
       const dist = Math.abs(cat.x - m.x);
       if (dist <= m.radius) {
         const dmg = Math.max(4, Math.round(METEOR_DAMAGE * 0.5));
@@ -528,6 +538,7 @@ function updateTornadoes(sim, dt) {
           u.knockbackTimer = 0;
           u.blastLiftTimer = 0;
           u.thrownToCastle = false;
+          sim._emit('tornado_lift', { x: u.x, y: u.groundY });
         }
         if (!damageTick || flight.slot !== i || flight.carry > TORNADO_CARRY_TIME - 0.35) continue;
         const absorbed = u.protectionTimer > 0 ? Math.min(u.protectionHp, TORNADO_TICK_DAMAGE) : 0;
@@ -546,9 +557,17 @@ function updateTornadoes(sim, dt) {
 export function updateWeather(sim, dt) {
   sim.weatherTimer -= dt;
   if (sim.weatherTimer <= 0.0 && !(sim.sandboxConfig && sim.sandboxConfig.weather >= 0)) {
-    sim.weatherTimer = 14.0 + sim._randUnit() * 6.0;
     const prevWeather = sim.weather;
-    sim.weather = sim._pickRandomWeather(prevWeather);
+    if (prevWeather !== WeatherKind.Clear) {
+      // Return to Clear weather for 8 seconds between every random weather event.
+      sim._lastSpecialWeather = prevWeather;
+      if (prevWeather === WeatherKind.Earthquake) sim._stopEarthquake();
+      sim.weather = WeatherKind.Clear;
+      sim.weatherTimer = 8.0;
+    } else {
+      sim.weather = sim._pickRandomWeather(sim._lastSpecialWeather ?? -1);
+      sim.weatherTimer = 14.0 + sim._randUnit() * 6.0;
+    }
     if (sim.weather !== prevWeather) {
       sim._announceWeather(sim.weather);
       onWeatherChanged(sim, sim.weather, false, -1);

@@ -71,3 +71,19 @@ export {
   castCommanderSkill,
   updateCommandersRuntime,
 } from './commanders/runtime-skills.js';
+
+export {
+  HERO_DESCENT_DEFAULTS,
+  HERO_AI_SPECS,
+  ensureHeroState,
+  getHeroSpec,
+  canTriggerHeroDescent,
+  getHeroStatus,
+  getActiveHero,
+  getActiveEnemyHero,
+  getHeroAuraBonuses,
+  getHeroTargetPriorityCost,
+  triggerHeroDescent,
+  damageHero,
+  updateHeroesRuntime,
+} from './commanders/hero-ai.js';

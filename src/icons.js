@@ -360,6 +360,31 @@ export const STRATEGY_ICONS = Object.freeze({
     '<rect x="4" y="2" width="2" height="2" fill="#f97316"/>' +
     '<rect x="10" y="2" width="2" height="2" fill="#f97316"/>',
   ),
+  [Strategy.EarthShift]: svg(
+    '<rect x="1" y="3" width="6" height="4" fill="#a16207"/>' +
+    '<rect x="1" y="3" width="6" height="1" fill="#ca8a04"/>' +
+    '<rect x="9" y="3" width="6" height="4" fill="#a16207"/>' +
+    '<rect x="9" y="3" width="6" height="1" fill="#ca8a04"/>' +
+    '<rect x="7" y="7" width="2" height="2" fill="#1c1917"/>' +
+    '<rect x="5" y="9" width="6" height="2" fill="#44403c"/>' +
+    '<rect x="1" y="7" width="4" height="3" fill="#78350f"/>' +
+    '<rect x="11" y="7" width="4" height="3" fill="#78350f"/>' +
+    '<rect x="3" y="11" width="10" height="3" fill="#292524"/>' +
+    '<rect x="6" y="1" width="1" height="2" fill="#fef3c7"/>' +
+    '<rect x="9" y="1" width="1" height="2" fill="#fef3c7"/>',
+  ),
+  [Strategy.SkyPunish]: svg(
+    '<rect x="9" y="1" width="3" height="3" fill="#fde047"/>' +
+    '<rect x="6" y="4" width="4" height="4" fill="#f97316"/>' +
+    '<rect x="7" y="5" width="2" height="2" fill="#fef08a"/>' +
+    '<rect x="4" y="7" width="3" height="3" fill="#78350f"/>' +
+    '<rect x="2" y="9" width="2" height="2" fill="#ea580c"/>' +
+    '<rect x="1" y="11" width="2" height="1" fill="#fdba74"/>' +
+    '<rect x="8" y="9" width="6" height="2" fill="#ef4444"/>' +
+    '<rect x="3" y="13" width="10" height="2" fill="#ea580c"/>' +
+    '<rect x="5" y="12" width="2" height="1" fill="#fde047"/>' +
+    '<rect x="10" y="12" width="2" height="1" fill="#fde047"/>',
+  ),
   [Strategy.FireWall]: svg(
     '<rect x="2" y="13" width="12" height="2" fill="#1c1917"/>' +
     '<rect x="3" y="6" width="2" height="7" fill="#ea580c"/>' +

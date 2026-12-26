@@ -1,12 +1,15 @@
 import {
   ArrowKind,
   ELEMENTAL_TERRAIN_META,
+  getRoleMasteryProgress,
   MagicElement,
   Posture,
+  ROLE_MASTERY_COLORS,
+  ROLE_META,
   Role,
   WeatherKind,
 } from '../constants.js';
-import { createIcon, STRATEGY_ICONS } from '../icons.js';
+import { createIcon, ROLE_ICONS, STRATEGY_ICONS } from '../icons.js';
 import { COMMANDERS, renderCommanderAvatarSvg, renderCommanderEmblemSvg } from '../commanders.js';
 
 export const COMMANDER_BY_ID = new Map(COMMANDERS.map((c) => [c.id, c]));
@@ -37,6 +40,21 @@ export const ROLE_BADGES = [
 
 export const ROLE_BADGE_BY_ROLE = new Map(ROLE_BADGES.map((b) => [b.role, b]));
 
+export const ROLE_MASTERY_FULL_NAMES = Object.freeze({
+  [Role.Shield]: '盾兵',
+  [Role.Cavalry]: '骑兵',
+  [Role.Bow]: '弓兵',
+  [Role.Mage]: '术士',
+  [Role.DragonRider]: '龙骑士',
+  [Role.Infantry]: '步兵',
+  [Role.Priest]: '牧师',
+});
+
+export function getRoleMasteryFullName(role) {
+  const id = Number(role);
+  return ROLE_MASTERY_FULL_NAMES[id] || ROLE_BADGE_BY_ROLE.get(id)?.title || ROLE_META[id]?.nameZh || '兵种';
+}
+
 export const WEATHER_LABELS = {
   [WeatherKind.Clear]: { text: '晴朗', cls: 'clear', title: '点击切换天气 (Shift+T)' },
   [WeatherKind.Rain]: { text: '阵雨', cls: 'rain', title: '点击切换天气 (Shift+T) · 削弱龙骑伤害' },
@@ -49,11 +67,14 @@ export const WEATHER_LABELS = {
 };
 
 export const CAMERA_PRESETS = [
-  { id: 'overview', key: 'Alt+1', label: '全景' },
-  { id: 'left', key: 'Alt+2', label: '左席' },
-  { id: 'right', key: 'Alt+3', label: '右席' },
-  { id: 'cinematic', key: 'Alt+4', label: '电影' },
-  { id: 'smart', key: 'Alt+5', label: '智能运镜' },
+  { id: 'overview', key: 'Alt+1', label: '全景', title: '固定全景俯瞰' },
+  { id: 'left', key: 'Alt+2', label: '左席', title: '蓝方侧翼固定视角' },
+  { id: 'right', key: 'Alt+3', label: '右席', title: '红方侧翼固定视角' },
+  { id: 'cinematic', key: 'Alt+4', label: '电影', title: '经典低位缓摇视角' },
+  { id: 'smart', key: 'Alt+5', label: '智能·巡航', title: '高空大局巡航：视野开阔、慢速平滑巡航，兼顾全局与战线推进' },
+  { id: 'smart_broadcast', key: 'Alt+6', label: '智能·直播', title: '赛事直播多机位：主看台/边线轨道/高空飞猫/城门机位，定机稳摇 + 导播切镜' },
+  { id: 'smart_steady', key: 'Alt+7', label: '智能·稳健', title: '极稳大局跟拍：不硬切、极低晃动，高空平稳跟随交战前沿' },
+  { id: 'smart_cinema', key: 'Alt+8', label: '智能·电影', title: '宏观电影运镜：慢速高空推摇与侧翼纵深镜头，偶尔拉近特写' },
 ];
 
 export const SPEEDS = [1, 2, 4];
@@ -76,7 +97,7 @@ export const RECRUIT_HOTKEYS = ['A', 'S', 'D', 'F', 'G', 'H', 'J'];
 export const STRATEGY_HOTKEYS = [
   '1', '2', '3', '4', '5', '6', '7', '8', '9',
   'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P',
-  'K', 'L', 'N',
+  'K', 'L', 'N', ',', '.',
 ];
 
 export const ARROW_ELEMENTS = [
@@ -261,11 +282,19 @@ export function hideStrategyTooltip(strategyTooltip) {
   strategyTooltip?.classList.add('hidden');
 }
 
+export function getSafeRoleMasteryStatus(sim, side, role) {
+  const fromSim = sim?.getRoleMasteryStatus?.(side, role);
+  if (fromSim && typeof fromSim === 'object') return fromSim;
+  const produced = Number(sim?.roleProduced?.[side]?.[role] ?? 0) || 0;
+  return { side, ...getRoleMasteryProgress(role, produced) };
+}
+
 export function showStrategyTooltip(refs, meta, cardEl) {
   const { strategyTooltip, ttIcon, ttName, ttCost, ttEn, ttDesc, ttMeta } = refs;
   if (!strategyTooltip) return;
   strategyTooltip.style.removeProperty('--cmd-color');
-  strategyTooltip.classList.remove('is-commander-tip');
+  strategyTooltip.style.removeProperty('--mastery-color');
+  strategyTooltip.classList.remove('is-commander-tip', 'is-mastery-tip', 'is-side-left', 'is-side-right');
   if (ttIcon) ttIcon.innerHTML = STRATEGY_ICONS[meta.id] || '';
   setText(ttName, `#${meta.id + 1} ${meta.nameZh}`);
   setText(ttCost, `◆${meta.cost}`);
@@ -276,16 +305,71 @@ export function showStrategyTooltip(refs, meta, cardEl) {
   positionFloatingTooltip(strategyTooltip, cardEl, false);
 }
 
+export function formatMasteryReward(rewardSp, buffSeconds) {
+  const parts = [];
+  const sp = Number(rewardSp) || 0;
+  const buff = Number(buffSeconds) || 0;
+  if (sp > 0) parts.push(`+${sp} 谋略点`);
+  if (buff > 0) parts.push(`${buff}s 攻速强化`);
+  return parts.join(' · ');
+}
+
+export function showRoleMasteryTooltip(refs, side, role, sim, anchorEl, preferBelow = false) {
+  const { strategyTooltip, ttIcon, ttName, ttCost, ttEn, ttDesc, ttMeta } = refs;
+  if (!strategyTooltip || !anchorEl) return;
+  const status = getSafeRoleMasteryStatus(sim, side, role);
+  const roleName = getRoleMasteryFullName(role);
+  const sideLabel = side === 0 ? '蓝方' : '红方';
+  const color = status.level === 2 && side === 1
+    ? '#fb7185'
+    : (ROLE_MASTERY_COLORS[status.level] || '#94a3b8');
+
+  strategyTooltip.style.removeProperty('--cmd-color');
+  strategyTooltip.style.setProperty('--mastery-color', color);
+  strategyTooltip.classList.remove('is-commander-tip');
+  strategyTooltip.classList.add('is-mastery-tip');
+  strategyTooltip.classList.toggle('is-side-left', side === 0);
+  strategyTooltip.classList.toggle('is-side-right', side === 1);
+
+  if (ttIcon) ttIcon.innerHTML = ROLE_ICONS[role] || '';
+  setText(ttName, `${roleName} · Lv.${status.level} ${status.title}`);
+  setText(ttCost, status.isMax ? `${sideLabel} · MAX` : `${sideLabel} · ${status.produced}/${status.nextThreshold}`);
+  setText(
+    ttEn,
+    status.isMax
+      ? `已满级（本回合累计生产 ${status.produced} 名）`
+      : `已生产 ${status.produced} / ${status.nextThreshold}（还差 ${status.remaining} 名晋升 Lv.${status.level + 1}）`,
+  );
+  const descLines = [`当前加成：${status.bonus?.summaryZh || '基础属性'}`];
+  if (status.bonus?.capstoneZh) {
+    descLines.push(`精英技：${status.bonus.capstoneZh}`);
+  }
+  if (!status.isMax && status.nextBonus?.summaryZh) {
+    const nextLv = status.level + 1;
+    descLines.push(`Lv.${nextLv} 预览：${status.nextBonus.summaryZh}`);
+    const rewardText = formatMasteryReward(status.nextBonus?.rewardSp, status.nextBonus?.buffSeconds);
+    if (rewardText) descLines.push(`晋升奖励：${rewardText}`);
+    if (status.nextBonus?.capstoneZh) descLines.push(`解锁精英技：${status.nextBonus.capstoneZh}`);
+  }
+  setText(ttDesc, descLines.join('\n'));
+  setText(ttMeta, '每回合独立累积，与军团升级乘算叠加（不含驻军与召唤）');
+  strategyTooltip.classList.remove('hidden');
+  positionFloatingTooltip(strategyTooltip, anchorEl, preferBelow);
+}
+
 export function showCommanderProfileTooltip(refs, cmd, anchorEl) {
   const { strategyTooltip, ttIcon, ttName, ttCost, ttEn, ttDesc, ttMeta } = refs;
+  strategyTooltip.style.removeProperty('--mastery-color');
   strategyTooltip.style.setProperty('--cmd-color', cmd.color || '#facc15');
+  strategyTooltip.classList.remove('is-mastery-tip', 'is-side-left', 'is-side-right');
   strategyTooltip.classList.add('is-commander-tip');
   ttIcon.innerHTML = renderCommanderEmblemSvg(cmd);
   setText(ttName, cmd.fullName);
   setText(ttCost, cmd.specialtyLabel);
   setText(ttEn, cmd.affinity?.weaponName || '');
   setText(ttDesc, cmd.bio || '');
-  setText(ttMeta, cmd.affinity?.weaponBonus || '');
+  const weaponBonus = cmd.affinity?.weaponBonus || '';
+  setText(ttMeta, `${weaponBonus}${weaponBonus ? ' · ' : ''}点击查看完整统帅档案`);
   strategyTooltip.classList.remove('hidden');
   positionFloatingTooltip(strategyTooltip, anchorEl, true);
 }
@@ -293,7 +377,9 @@ export function showCommanderProfileTooltip(refs, cmd, anchorEl) {
 export function showCommanderFormationTooltip(refs, cmd, form, hud, anchorEl) {
   const { strategyTooltip, ttIcon, ttName, ttCost, ttEn, ttDesc, ttMeta } = refs;
   if (!strategyTooltip || !form) return;
+  strategyTooltip.style.removeProperty('--mastery-color');
   strategyTooltip.style.setProperty('--cmd-color', cmd?.color || '#facc15');
+  strategyTooltip.classList.remove('is-mastery-tip', 'is-side-left', 'is-side-right');
   strategyTooltip.classList.add('is-commander-tip');
   if (ttIcon) ttIcon.innerHTML = cmd ? renderCommanderEmblemSvg(cmd) : '';
   setText(ttName, `🚩 ${form.nameZh}`);
@@ -313,7 +399,9 @@ export function showCommanderFormationTooltip(refs, cmd, form, hud, anchorEl) {
 export function showCommanderPassiveTooltip(refs, cmd, hud, anchorEl) {
   const { strategyTooltip, ttIcon, ttName, ttCost, ttEn, ttDesc, ttMeta } = refs;
   if (!strategyTooltip || !cmd) return;
+  strategyTooltip.style.removeProperty('--mastery-color');
   strategyTooltip.style.setProperty('--cmd-color', cmd.color || '#facc15');
+  strategyTooltip.classList.remove('is-mastery-tip', 'is-side-left', 'is-side-right');
   strategyTooltip.classList.add('is-commander-tip');
   if (ttIcon) ttIcon.innerHTML = renderCommanderEmblemSvg(cmd);
   setText(ttName, `🔒 ${cmd.passiveSkill?.name || '锁定技'}`);
@@ -338,7 +426,9 @@ export function showCommanderPassiveTooltip(refs, cmd, hud, anchorEl) {
 export function showCommanderSkillTooltip(refs, cmd, status, anchorEl, inspect = false) {
   const { strategyTooltip, ttIcon, ttName, ttCost, ttEn, ttDesc, ttMeta } = refs;
   if (!strategyTooltip || !cmd) return;
+  strategyTooltip.style.removeProperty('--mastery-color');
   strategyTooltip.style.setProperty('--cmd-color', cmd.color || '#facc15');
+  strategyTooltip.classList.remove('is-mastery-tip', 'is-side-left', 'is-side-right');
   strategyTooltip.classList.add('is-commander-tip');
   if (ttIcon) ttIcon.innerHTML = renderCommanderAvatarSvg(cmd);
   setText(ttName, `★ ${cmd.commanderSkill?.name || '统帅技'}`);

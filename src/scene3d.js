@@ -36,7 +36,7 @@ import {
   CASTLE_RISE_START,
   COMMANDER_WALK_START,
   CAMERA_PRESETS,
-  SMART_SHOT_REST,
+  isSmartCameraPreset,
   quantizeColumnY,
   batchSceneryBoxes,
   getOutsideGroundY,
@@ -101,6 +101,7 @@ import {
   setKeyboardCameraInput,
   setCameraSpeed,
   setCameraPreset,
+  resetSmartCameraState,
   focusSmartCamera,
   updateSmartCamera,
   advanceSmartCamera,
@@ -209,6 +210,7 @@ export class BattleScene3D {
     // Standing 3D voxel commanders mounted on each castle's command balcony
     this.castleCommanderIds = [null, null];
     this.castleCommanders = [null, null];
+    this.fieldHeroes = [null, null];
     this.commanderSkillPulse = [0, 0];
 
     this.catapults = [createCatapult(0), createCatapult(1)];
@@ -250,6 +252,12 @@ export class BattleScene3D {
     this._fogDensityTarget = 0.0046;
     this.quality = 'high';
     this.viewDistance = 'high';
+    this._promoShake = 0;
+    this._promoSlowMoTimer = 0;
+    this._edgeFlashTimer = 0;
+    this._edgeFlashDuration = 0.6;
+    this._edgeFlashColor = 'rgba(251, 191, 36, 0.52)';
+    this._edgeFlashEl = null;
 
     // Resize observer
     this._onResize = () => this.resize();
@@ -349,16 +357,16 @@ export class BattleScene3D {
     setCameraPreset(this, presetName);
   }
 
-  _focusSmartCamera(x, y, priority, followDragon = false) {
-    return focusSmartCamera(this, x, y, priority, followDragon);
+  _focusSmartCamera(x, y, priority, followDragon = false, options = null) {
+    return focusSmartCamera(this, x, y, priority, followDragon, options);
   }
 
-  _updateSmartCamera(sim, dt) {
-    updateSmartCamera(this, sim, dt);
+  _updateSmartCamera(sim, dt, realDt = dt) {
+    updateSmartCamera(this, sim, dt, realDt);
   }
 
-  _advanceSmartCamera(dt) {
-    advanceSmartCamera(this, dt);
+  _advanceSmartCamera(dt, realDt = dt) {
+    advanceSmartCamera(this, dt, realDt);
   }
 
   _getOutsideGroundY(wx, wz) {
@@ -396,6 +404,22 @@ export class BattleScene3D {
       this.commanderSkillPulse[payload.side] = 1.65;
       fans = payload.side;
     }
+    if (type === 'role_level_up' && (payload.side === 0 || payload.side === 1)) {
+      const lv = payload.level ?? 2;
+      fans = payload.side;
+      if (lv >= 3) {
+        this.scoreboard.spectators.reactionAt = this.time;
+      }
+      if (payload.side === 0) {
+        if (lv >= 3) {
+          this._triggerEdgeFlash('rgba(251, 191, 36, 0.56)', 1.05);
+          this._promoShake = Math.max(this._promoShake, 0.75);
+          this._promoSlowMoTimer = Math.max(this._promoSlowMoTimer, 0.55);
+        } else {
+          this._triggerEdgeFlash('rgba(56, 189, 248, 0.3)', 0.55);
+        }
+      }
+    }
     if (type === 'round_win') fans = 0;
     if (type === 'game_over') fans = 1;
     if ((type === 'commander_skill' && payload.cast) || type === 'round_win' || type === 'game_over') {
@@ -404,28 +428,88 @@ export class BattleScene3D {
     if ((fans === 0 || fans === 1) && (this.time - this.cheerStart[fans] > 1.65 || payload.destroyed)) {
       this.cheerStart[fans] = this.time;
     }
-    if (this.presetName === 'smart' && this.presetLerpActive) {
-      if (type === 'castle_hit') this._focusSmartCamera(payload.x, payload.y, payload.destroyed ? 5 : 3);
-      else if (type === 'dragon_slayer') {
-        this._focusSmartCamera(payload.x, payload.y, 3, true);
-      } else if (type === 'dragon_swoop') {
-        this._focusSmartCamera(payload.x, payload.y - 26, 3, true);
+    if (isSmartCameraPreset(this.presetName) && this.presetLerpActive) {
+      if (type === 'castle_hit') {
+        this._focusSmartCamera(payload.x, payload.y, payload.destroyed ? 5 : 3, false, {
+          shot: 'siege_focus',
+          side: payload.side,
+          cut: Boolean(payload.destroyed),
+        });
+      } else if (type === 'dragon_slayer' || type === 'boss_death_roar') {
+        this._focusSmartCamera(payload.x, payload.y, 4, false, { shot: 'air_dragon', cut: true });
+      } else if (type === 'dragon_swoop' || type === 'boss_swoop_dive') {
+        this._focusSmartCamera(payload.x, (payload.y ?? 200) - 24, 4, true, { shot: 'air_dragon', cut: true });
+      } else if (type === 'boss_breath_windup') {
+        this._focusSmartCamera(payload.x, payload.y, 3, true, { shot: 'air_dragon' });
       } else if (type === 'dragon_fire' && payload.boss) {
-        this._focusSmartCamera((payload.sourceX + payload.x) / 2, (payload.sourceY + payload.y) / 2, 2);
+        this._focusSmartCamera((payload.sourceX + payload.x) / 2, (payload.sourceY + payload.y) / 2, 3, true, { shot: 'air_dragon' });
       } else if (type === 'dragon_fire' || (type === 'dragon_grab' && !payload.swoop)) {
-        this._focusSmartCamera(payload.x, payload.y, 2, type === 'dragon_grab' && !payload.rider);
-      } else if (type === 'charge_shout') this._focusSmartCamera(payload.x, payload.y, 1);
+        this._focusSmartCamera(payload.x, payload.y, 2, type === 'dragon_grab' && !payload.rider, { shot: 'air_dragon' });
+      } else if (type === 'commander_skill' && (payload.cast || Number.isFinite(payload.x))) {
+        const fx = Number.isFinite(payload.x) ? payload.x : (payload.side === 0 ? 120 : 280);
+        const fy = Number.isFinite(payload.y) ? payload.y : 230;
+        this._focusSmartCamera(fx, fy, 3, false, { shot: 'low_hero', cut: Boolean(payload.cast) });
+      } else if (type === 'catapult_destroy') {
+        this._focusSmartCamera(payload.x, payload.y, 3, false, { shot: 'low_hero' });
+      } else if (type === 'airdrop_land') {
+        this._focusSmartCamera(payload.x, 235, 2, false, { shot: 'frontline_track' });
+      } else if (type === 'charge_shout') {
+        this._focusSmartCamera(payload.x, payload.y, 2, false, { shot: 'low_hero' });
+      } else if (type === 'role_level_up') {
+        const list = Array.isArray(payload.promotedUnits) && payload.promotedUnits.length > 0 ? payload.promotedUnits : null;
+        const fx = list ? list.reduce((acc, u) => acc + (u.x ?? payload.x ?? 200), 0) / list.length : payload.x;
+        const fy = list ? list.reduce((acc, u) => acc + (u.y ?? payload.y ?? 240), 0) / list.length : payload.y;
+        const lv3 = (payload.level ?? 2) >= 3;
+        this._focusSmartCamera(fx, fy, lv3 ? 3 : 2, false, { shot: lv3 ? 'low_hero' : 'frontline_track', cut: lv3 });
+      }
     }
     if (this.vfx) {
       this.vfx.handleEvent(type, payload, this._lastSim);
     }
   }
 
-  sync(sim, dt = 0.016, matchup = null, introElapsed = null) {
+  _triggerEdgeFlash(color, duration) {
+    if (!this.container) return;
+    if (!this._edgeFlashEl && typeof document !== 'undefined') {
+      const el = document.createElement('div');
+      el.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:12;opacity:0;transition:none;';
+      this.container.appendChild(el);
+      this._edgeFlashEl = el;
+    }
+    this._edgeFlashColor = color;
+    this._edgeFlashDuration = Math.max(0.2, duration);
+    this._edgeFlashTimer = this._edgeFlashDuration;
+    if (this._edgeFlashEl) {
+      this._edgeFlashEl.style.boxShadow = `inset 0 0 110px 28px ${color}`;
+      this._edgeFlashEl.style.opacity = '1';
+    }
+  }
+
+  sync(sim, dt = 0.016, matchup = null, introElapsed = null, worldTimeScale = 1) {
     const safeDt = Math.min(0.1, Math.max(0.001, dt));
-    this.time += safeDt;
-    this._lastSim = sim;
     const inIntro = introElapsed !== null;
+    if (this._edgeFlashTimer > 0) {
+      this._edgeFlashTimer = Math.max(0, this._edgeFlashTimer - safeDt);
+      if (this._edgeFlashEl) {
+        const ratio = this._edgeFlashTimer / this._edgeFlashDuration;
+        this._edgeFlashEl.style.opacity = String(ratio * ratio);
+      }
+    }
+    if (this._promoShake > 0) {
+      this._promoShake = Math.max(0, this._promoShake - safeDt * 1.25);
+    }
+    let promoScale = 1;
+    if (this._promoSlowMoTimer > 0) {
+      this._promoSlowMoTimer = Math.max(0, this._promoSlowMoTimer - safeDt);
+      const t = this._promoSlowMoTimer / 0.55;
+      promoScale = 1 - 0.65 * Math.min(1, t * 1.4);
+    }
+    const timeScale = inIntro
+      ? 1
+      : Math.max(0.05, Math.min(4, Number.isFinite(worldTimeScale) ? worldTimeScale : 1)) * promoScale;
+    const worldDt = safeDt * timeScale;
+    this.time += worldDt;
+    this._lastSim = sim;
     const introStarting = inIntro && (!this._inBattlefieldIntro || introElapsed < this._lastIntroElapsed);
     const introEnded = !inIntro && this._inBattlefieldIntro;
     this._inBattlefieldIntro = inIntro;
@@ -448,9 +532,7 @@ export class BattleScene3D {
       for (const obj of this.unitMap.values()) this._releaseUnit(obj);
       this.unitMap.clear();
       this.deadUnits = new WeakSet();
-      this._smartFocus = null;
-      this._smartScanAt = 0;
-      this._smartNextFocusAt = this.time + SMART_SHOT_REST;
+      resetSmartCameraState(this, true);
       const overview = CAMERA_PRESETS.overview;
       const preset = !inIntro && this.presetName === 'scoreboard' ? CAMERA_PRESETS.scoreboard : overview;
       this.targetCamPos.copy(preset.pos);
@@ -459,13 +541,6 @@ export class BattleScene3D {
       this.camera.position.copy(this.targetCamPos);
       this.controls.target.copy(this.targetLookAt);
       this.controls.update();
-      this._smartOrbitPosition.set(
-        Math.atan2(overview.pos.x, overview.pos.z),
-        overview.pos.y,
-        Math.hypot(overview.pos.x, overview.pos.z),
-      );
-      this._smartOrbitVelocity.set(0, 0, 0);
-      this._smartLookVelocity.set(0, 0, 0);
     }
     if (introStarting) {
       this.camera.position.copy(CAMERA_PRESETS.overview.pos);
@@ -499,7 +574,7 @@ export class BattleScene3D {
     }
 
     // 2. Sky, weather, fog, lighting, clouds, river, torch flicker
-    this._updateWeather(sim, safeDt);
+    this._updateWeather(sim, worldDt);
     const showArena = this.viewDistance !== 'low';
     const showFar = this.viewDistance === 'high';
     if (this.quality !== 'low' && showArena) {
@@ -517,11 +592,11 @@ export class BattleScene3D {
     }
     if (this.quality !== 'low' && showFar && this.backdropCastles?.length) {
       for (const entry of this.backdropCastles) {
-        updateCommanderCastleDecor(entry.castle, this.time, safeDt);
+        updateCommanderCastleDecor(entry.castle, this.time, worldDt);
       }
     }
-    if (this.quality !== 'low' && showFar) this._updateFireworks(sim, safeDt);
-    this._updateAtmosphere(sim, safeDt, matchup);
+    if (this.quality !== 'low' && showFar) this._updateFireworks(sim, worldDt);
+    this._updateAtmosphere(sim, worldDt, matchup);
     this._updateAirdrop(sim);
     this._updateForestSign(sim);
 
@@ -534,13 +609,13 @@ export class BattleScene3D {
     const wind = typeof sim.getBattleWind === 'function' ? sim.getBattleWind() : (sim.wind ?? 0);
     const castleHp = sim.castleHp || [300, 300];
     for (const [side, castle] of this.castles.entries()) {
-      updateCastle(castle, castleHp[side], this.time, wind, safeDt, sim.castleMaxHp?.[side], newRound, {
+      updateCastle(castle, castleHp[side], this.time, wind, worldDt, sim.castleMaxHp?.[side], newRound, {
         posture: sim.posture?.[side], rallying: sim.rallying?.[side], battleTime: sim.battleTime,
       });
-      updateCommanderCastleDecor(castle, this.time, safeDt);
+      updateCommanderCastleDecor(castle, this.time, worldDt);
       castle.group.visible = castleRise > 0;
     }
-    this._syncCastleCommanders(sim, safeDt, commanderWalk);
+    this._syncCastleCommanders(sim, worldDt, commanderWalk);
 
     // 4. Catapults (flush with exact 3D voxel terrain)
     const leftCatY = sim.leftCatapult
@@ -549,30 +624,31 @@ export class BattleScene3D {
     const rightCatY = sim.rightCatapult
       ? this.getTerrainWorldY(sim, gameToWorldX(sim.rightCatapult.x), laneToWorldZ(sim.rightCatapult.laneOffset ?? 0))
       : null;
-    updateCatapult(this.catapults[0], inIntro ? null : sim.leftCatapult, safeDt, leftCatY);
-    updateCatapult(this.catapults[1], inIntro ? null : sim.rightCatapult, safeDt, rightCatY);
+    updateCatapult(this.catapults[0], inIntro ? null : sim.leftCatapult, worldDt, leftCatY);
+    updateCatapult(this.catapults[1], inIntro ? null : sim.rightCatapult, worldDt, rightCatY);
 
     // 5. Covers, Units, Dragon, Projectiles
     this._syncCovers(sim, !inIntro);
     this._updateSnowmen(sim, !inIntro);
-    if (!inIntro) this._syncUnits(sim, safeDt);
+    if (!inIntro) this._syncUnits(sim, worldDt);
     const bossFireGroundY = !inIntro && sim.dragon?.alive &&
       (sim.dragon.firePhase === 'windup' || sim.dragon.firePhase === 'breath')
       ? this.getTerrainWorldY(sim, gameToWorldX(sim.dragon.fireX ?? sim.dragon.x), laneToWorldZ(sim.dragon.fireLane ?? 0))
       : null;
-    updateDragonBoss(this.dragonObj, inIntro ? null : sim.dragon, this.time, this.camera, safeDt, newRound, bossFireGroundY);
+    updateDragonBoss(this.dragonObj, inIntro ? null : sim.dragon, this.time, this.camera, worldDt, newRound, bossFireGroundY);
     this._syncArrows(sim);
 
     // 6. VFX (pass terrain sampler so Mage beams, domes, and thunderbolts sit flush)
-    this.vfx.sync(sim, safeDt, (s, x, z) => this.getTerrainWorldY(s, x, z),
+    this.vfx.sync(sim, worldDt, (s, x, z) => this.getTerrainWorldY(s, x, z),
       unit => this.unitMap.get(unit)?.group.position.y);
     this.vfx.group.visible = !inIntro;
 
     // 7. Camera preset animation
     const camDt = safeDt * this.cameraSpeedMultiplier;
-    if (!inIntro && this.presetName === 'smart' && this.presetLerpActive) {
-      if (!sim.paused) this._updateSmartCamera(sim, camDt);
-      this._advanceSmartCamera(camDt);
+    const smartActive = isSmartCameraPreset(this.presetName);
+    if (!inIntro && smartActive && this.presetLerpActive) {
+      if (!sim.paused) this._updateSmartCamera(sim, camDt, safeDt);
+      this._advanceSmartCamera(camDt, safeDt);
     } else if (!inIntro && this.presetName === 'cinematic' && this.presetLerpActive) {
       this._cinematicTime += camDt;
       const orbitAngle = Math.sin(this._cinematicTime * 0.22) * 0.58;
@@ -580,9 +656,9 @@ export class BattleScene3D {
       this.targetLookAt.set(Math.sin(orbitAngle * 0.4) * 6, 16.5, 0);
     }
 
-    if (!inIntro && this.presetLerpActive && this.presetName !== 'smart') {
+    if (!inIntro && this.presetLerpActive && !smartActive) {
       if (this._orbitalTransition) {
-        this._advanceSmartCamera(camDt);
+        this._advanceSmartCamera(camDt, safeDt);
       } else {
         const lerpAmt = Math.min(1, camDt * 4.2);
         this.camera.position.lerp(this.targetCamPos, lerpAmt);
@@ -650,10 +726,11 @@ export class BattleScene3D {
       this._nextShadowUpdate = this.time + 0.1;
     }
 
-    // 8. Camera shake from sim.shakeFrames
+    // 8. Camera shake from sim.shakeFrames & local promotion shake
     const shakeFrames = sim.shakeFrames ?? 0;
-    if (shakeFrames > 0 && this.presetName !== 'smart' && !this._orbitalTransition) {
-      const intensity = Math.min(1.4, shakeFrames * 0.14);
+    const promoShake = this._promoShake ?? 0;
+    if ((shakeFrames > 0 || promoShake > 0) && !isSmartCameraPreset(this.presetName) && !this._orbitalTransition) {
+      const intensity = Math.min(1.6, Math.max(shakeFrames * 0.14, promoShake));
       this._shakeOffset.set(
         (Math.random() - 0.5) * intensity,
         (Math.random() - 0.5) * intensity,
@@ -948,6 +1025,11 @@ export class BattleScene3D {
         disposeCommanderObject3D(this.castleCommanders[side].group);
         this.castleCommanders[side] = null;
       }
+      if (this.fieldHeroes?.[side]?.group) {
+        this.scene.remove(this.fieldHeroes[side].group);
+        disposeCommanderObject3D(this.fieldHeroes[side].group);
+        this.fieldHeroes[side] = null;
+      }
     }
     for (const castle of this.castles) {
       disposeCommanderCastleDecor(castle);
@@ -975,6 +1057,10 @@ export class BattleScene3D {
       });
       this.scene.remove(this.projectileBatches.group);
       this.projectileBatches = null;
+    }
+    if (this._edgeFlashEl) {
+      this._edgeFlashEl.remove();
+      this._edgeFlashEl = null;
     }
     this.vfx.dispose();
     this.renderer.dispose();

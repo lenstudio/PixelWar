@@ -12,11 +12,14 @@ import {
   FEVER_TIME,
   DRAGON_BREATH_RADIUS,
   RunState,
+  ROLE_COUNT,
+  getRoleMasteryProgress,
   MagicElement,
   ELEMENTAL_TERRAIN_CENTERS,
   MAX_METEORS,
   MAX_TORNADOES,
   Strategy,
+  WeatherKind,
 } from './constants.js';
 import {
   getCommanderById,
@@ -103,6 +106,7 @@ import {
   initializeGuard,
   initializeUnit,
   isRallyingUnit,
+  recordRoleProduction,
   recruitUnit,
   resolveReworkSubclasses,
   roleCost,
@@ -401,6 +405,18 @@ export class ArcherSim {
 
   getReservePopulation(side) { return Math.floor(this.reservePopulation[side] ?? 0); }
   getRecruitStatus(side, role) { return getRecruitStatus(this, side, role); }
+  getRoleMasteryStatus(side, role) {
+    if ((side !== 0 && side !== 1) || !Number.isInteger(role) || role < 0 || role >= ROLE_COUNT) {
+      const fallbackRole = Number.isInteger(role) && role >= 0 && role < ROLE_COUNT ? role : 0;
+      return { side, ...getRoleMasteryProgress(fallbackRole, 0), role };
+    }
+    const produced = this.roleProduced?.[side]?.[role] ?? 0;
+    return { side, ...getRoleMasteryProgress(role, produced) };
+  }
+  getAllRoleMastery(side) {
+    return Array.from({ length: ROLE_COUNT }, (_, role) => this.getRoleMasteryStatus(side, role));
+  }
+  _recordRoleProduction(side, role) { return recordRoleProduction(this, side, role); }
   recruitUnit(side, role) { return recruitUnit(this, side, role); }
   cancelTraining(side, role) { return cancelTraining(this, side, role); }
   cancelQueuedRecruit(side, index) { return cancelQueuedRecruit(this, side, index); }
@@ -569,6 +585,8 @@ export class ArcherSim {
     this.commanderState[0].id = this.commanders[0];
     this.commanderState[1].id = this.commanders[1];
     this.elementalTerrain = this.commanders.map(id => getCommanderById(id)?.startingTerrain ?? -1);
+    this.roleProduced = [Array(ROLE_COUNT).fill(0), Array(ROLE_COUNT).fill(0)];
+    this.roleLevel = [Array(ROLE_COUNT).fill(1), Array(ROLE_COUNT).fill(1)];
 
     this._deployTeam(this.leftTeam, this.teamConfig[0], true);
     this._deployTeam(this.rightTeam, this.teamConfig[1], false);
@@ -635,9 +653,11 @@ export class ArcherSim {
       hurtFlash: 0.0,
     };
 
-    this.weather = this.sandboxConfig && this.sandboxConfig.weather >= 0 ? this.sandboxConfig.weather : this._pickRandomWeather(-1);
-    this.weatherTimer = 14.0 + this._randUnit() * 6.0;
+    this.weather = this.sandboxConfig && this.sandboxConfig.weather >= 0 ? this.sandboxConfig.weather : WeatherKind.Clear;
+    this.weatherTimer = 15.0;
     this.terrainShift = null;
+    this.terrainTween = null;
+    this.skyStrikes = [[], []];
     this.lightningCooldown = 2.6 + this._randUnit() * 2.2;
     this.lightningTimer = 0.0;
     this.meteorCooldown = 1.0 + this._randUnit() * 0.9;
@@ -646,11 +666,9 @@ export class ArcherSim {
     for (let i = 0; i < MAX_TORNADOES; i++) this.tornadoes[i].active = false;
 
     this.dragonSlayerBuff = { side: -1, timer: 0 };
-    const bossMode = this.sandboxConfig?.boss || 'auto';
-    if (bossMode === 'on' || (bossMode === 'auto' && roundNum % 3 === 0)) {
-      const hp = 6000; // boss 血量 6000
-      this.dragon = createDragonState(hp, true);
-    } else this.dragon = createDragonState();
+    // Boss only spawns via the Dragon weather scene (at most 2 times per round).
+    this.bossSpawnCount = 0;
+    this.dragon = createDragonState();
     for (const z of this.dragonFires) {
       z.active = false;
       z.timer = 0;
@@ -670,7 +688,7 @@ export class ArcherSim {
   _terrainMoveSpeed(a, direction) { return terrainMoveSpeed(this, a, direction); }
   _closeBowThreat(a, opponents) { return closeBowThreat(this, a, opponents); }
   _unitGroundY(unit) { return unitGroundY(this, unit); }
-  _initializeUnit(a, role, isLeft, x) { return initializeUnit(this, a, role, isLeft, x); }
+  _initializeUnit(a, role, isLeft, x, opts = {}) { return initializeUnit(this, a, role, isLeft, x, opts); }
   _initializeGuard(unit, isLeft, position) { return initializeGuard(this, unit, isLeft, position); }
   _deployTeam(team, population, isLeft) { return deployTeam(this, team, population, isLeft); }
   _trainingCount(side) { return trainingCount(this, side); }
@@ -680,7 +698,7 @@ export class ArcherSim {
   _updateRoleOrders(side) { return updateRoleOrders(this, side); }
   _unitRallyTargetX(a, side) { return unitRallyTargetX(this, a, side); }
   _updateRallyPosition(a, isLeft, dt, retreat) { return updateRallyPosition(this, a, isLeft, dt, retreat); }
-  _earthWallBetween(fromX, toX, clearance = 0) { return earthWallBetween(this, fromX, toX, clearance); }
+  _earthWallBetween(fromX, toX, clearance = 0, unit = null) { return earthWallBetween(this, fromX, toX, clearance, unit); }
   _moveGroundUnit(unit, toX) { return moveGroundUnit(this, unit, toX); }
   _attackEarthWall(unit, wall) { return attackEarthWall(this, unit, wall); }
 
@@ -837,8 +855,16 @@ export class ArcherSim {
       if (this.castleHp[0] > 0 && this.castleHp[1] > 0) this._updateAirdrop(dt);
 
       const leftAlive = this.getAliveCount(0);
-      const leftDefeated = this.castleHp[0] === 0;
-      const rightDefeated = this.castleHp[1] === 0;
+      const isSideDefeated = (side) => {
+        if (this.castleHp[side] > 0) return false;
+        const hero = this.commanderState?.[side]?.hero;
+        const heroActive = Boolean(
+          hero && (hero.phase === 'entering' || (hero.phase === 'active' && hero.alive && hero.hp > 0))
+        );
+        return !heroActive;
+      };
+      const leftDefeated = isSideDefeated(0);
+      const rightDefeated = isSideDefeated(1);
       if (leftDefeated && rightDefeated) {
         this.state = RunState.Draw;
         this.stateTimer = 5.0;

@@ -26,6 +26,13 @@ const breathPalette = [0xfff3d2, 0xf9b0ff, 0xd85bfa, 0x852fcd].map((color) => ne
 const forwardAxis = new THREE.Vector3(1, 0, 0);
 const throwPivotOffset = new THREE.Vector3();
 const TROLL_LANDING_TIME = 0.32;
+const RANK_SCALE_BY_LV = [1, 1.0, 1.24, 1.52];
+const DRAGON_RANK_SCALE_BY_LV = [1, 1.0, 1.18, 1.38];
+
+function getUnitRankScale(role, lv) {
+  const table = role === Role.DragonRider ? DRAGON_RANK_SCALE_BY_LV : RANK_SCALE_BY_LV;
+  return table[lv] ?? 1.0;
+}
 
 export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle = 0) {
   const { group, parts, role, side, hpBar, flashMeshes } = uObj;
@@ -61,7 +68,8 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     parts.bodyRoot.position.x = 0;
     parts.bodyRoot.position.z = 0;
     parts.bodyRoot.position.y = role === Role.DragonRider ? -2.4 * falling : 0.24 * falling - 0.28 * p;
-    const fadeScale = Math.max(0.01, 1 - smoothStep((p - 0.48) / 0.52));
+    const baseDeathScale = uObj._rankScale ?? 1;
+    const fadeScale = Math.max(0.01, baseDeathScale * (1 - smoothStep((p - 0.48) / 0.52)));
     parts.bodyRoot.scale.setScalar(fadeScale);
     parts.shadowDisc.scale.multiplyScalar(fadeScale);
     hpBar.visible = false;
@@ -74,13 +82,41 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     if (parts.slowShackles) parts.slowShackles.visible = false;
     if (parts.earthDebris) parts.earthDebris.visible = false;
     if (parts.atkAura) parts.atkAura.visible = false;
+    if (parts.rankBadge) parts.rankBadge.visible = false;
+    if (parts.rankLv2Group) parts.rankLv2Group.visible = false;
+    if (parts.rankLv3Group) parts.rankLv3Group.visible = false;
+    if (parts.rankRing) parts.rankRing.visible = false;
+    uObj._rankRingLv = 0;
     return;
   }
 
   // Alive reset
   uObj.deathProgress = 0;
   uObj.deathSoulSpawned = false;
-  parts.bodyRoot.scale.setScalar(1);
+  const rLv = (!uObj.isTroll && !simUnit.isCraftsman && !simUnit.isAmbush && (simUnit.garrisonSlot ?? -1) < 0)
+    ? Math.max(1, Math.min(3, simUnit.roleLevel ?? 1))
+    : 1;
+  const rankScale = getUnitRankScale(role, rLv);
+  uObj._rankScale = rankScale;
+  parts.bodyRoot.scale.setScalar(rankScale);
+  parts.shadowDisc.scale.multiplyScalar(rankScale);
+  if (parts.teamRing) parts.teamRing.scale.set(rankScale, 1, rankScale);
+  if (parts.rankRing) parts.rankRing.scale.set(rankScale, 1, rankScale);
+  if (parts.slowShackles) parts.slowShackles.scale.setScalar(rankScale);
+  if (parts.iceBlock && parts.baseIceScale) {
+    parts.iceBlock.scale.set(
+      parts.baseIceScale.x * rankScale,
+      parts.baseIceScale.y * rankScale,
+      parts.baseIceScale.z * rankScale,
+    );
+  }
+  const baseHpBarY = parts.baseHpBarY ?? hpBar.position.y;
+  hpBar.position.y = baseHpBarY * rankScale;
+  const rankBadgeScale = 1 + (rankScale - 1) * 0.45;
+  if (parts.rankBadge) {
+    parts.rankBadge.position.y = hpBar.position.y - 0.45 * rankBadgeScale;
+    parts.rankBadge.scale.setScalar(rankBadgeScale);
+  }
   const justSpawned = uObj.prevX === null;
   const blend = 1 - Math.exp(-Math.max(0, dt) * 12);
   if (justSpawned) {
@@ -96,6 +132,7 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     uObj._pitch = 0;
     uObj._trollAirborne = false;
     uObj._trollLanding = 0;
+    uObj._rankRingLv = 0;
   }
   const turn = THREE.MathUtils.euclideanModulo(facing - uObj._facingYaw + Math.PI, Math.PI * 2) - Math.PI;
   uObj._facingYaw += turn * blend;
@@ -200,9 +237,9 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
   const burning = (simUnit.burnTicks ?? 0) > 0;
   parts.burnFlame.visible = burning;
   if (burning) {
-    const size = uObj.isTroll ? 1.8 : role === Role.Cavalry || role === Role.DragonRider ? 1.24 : 1;
+    const size = (uObj.isTroll ? 1.8 : role === Role.Cavalry || role === Role.DragonRider ? 1.24 : 1) * rankScale;
     const fScale = (0.84 + Math.abs(Math.sin(t * 16)) * 0.38) * size;
-    parts.burnFlame.position.set(Math.sin(t * 7) * 0.12 * size, role === Role.DragonRider ? 0.4 : size * 1.6, 0);
+    parts.burnFlame.position.set(Math.sin(t * 7) * 0.12 * size, role === Role.DragonRider ? 0.4 * rankScale : size * 1.6, 0);
     parts.burnFlame.scale.set(fScale, (0.9 + Math.abs(Math.cos(t * 14)) * 0.45) * size, fScale);
     parts.burnFlame.rotation.y = Math.floor(t * 8) * (Math.PI * 0.5);
   }
@@ -214,14 +251,14 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
   if (parts.poisonBubbles) {
     parts.poisonBubbles.visible = poisoned;
     if (poisoned) {
-      const size = uObj.isTroll ? 2.45 : role === Role.Cavalry ? 1.4 : 1;
+      const size = (uObj.isTroll ? 2.45 : role === Role.Cavalry ? 1.4 : 1) * rankScale;
       for (let i = 0; i < parts.poisonBubbles.children.length; i++) {
         const b = parts.poisonBubbles.children[i];
         const phase = i / parts.poisonBubbles.children.length;
         const ang = t * 3.2 + phase * Math.PI * 2;
         const rise = (t * 1.4 + phase) % 1;
         b.position.set(Math.cos(ang) * 0.73 * size, (0.45 + rise * 2.1) * size, Math.sin(ang) * 0.73 * size);
-        b.scale.setScalar(Math.sin(Math.PI * rise) * 0.83 + 0.17);
+        b.scale.setScalar((Math.sin(Math.PI * rise) * 0.83 + 0.17) * rankScale);
       }
     }
   }
@@ -230,7 +267,7 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
   }
   parts.earthDebris.visible = simUnit.attackSlowTimer > 0;
   if (parts.earthDebris.visible) {
-    const size = uObj.isTroll ? 2.4 : role === Role.Cavalry ? 1.5 : 1;
+    const size = (uObj.isTroll ? 2.4 : role === Role.Cavalry ? 1.5 : 1) * rankScale;
     for (let i = 0; i < parts.earthDebris.children.length; i++) {
       const rock = parts.earthDebris.children[i];
       const angle = t * 2.7 + i * Math.PI * 2 / 3;
@@ -244,7 +281,7 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
       for (let i = 0; i < parts.atkAura.children.length; i++) {
         const c = parts.atkAura.children[i];
         const ang = t * 4.5 + (i * Math.PI * 2) / 3;
-        c.position.set(Math.cos(ang) * 0.65, 1.35 + Math.sin(t * 6 + i) * 0.2, Math.sin(ang) * 0.65);
+        c.position.set(Math.cos(ang) * 0.65 * rankScale, (1.35 + Math.sin(t * 6 + i) * 0.2) * rankScale, Math.sin(ang) * 0.65 * rankScale);
         c.rotation.set(t * 3, t * 4, 0);
       }
     }
@@ -584,7 +621,7 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
       if (parts.armL) parts.armL.rotation.z += pose * 0.42;
     }
     // Keep the torso on the flight arc; rotating around the feet makes the body swing wide.
-    const pivotHeight = (role === Role.Cavalry ? 1.65 : 1.15) * smoothStep(throwProgress / 0.15) *
+    const pivotHeight = (role === Role.Cavalry ? 1.65 : 1.15) * rankScale * smoothStep(throwProgress / 0.15) *
       (1 - smoothStep((throwProgress - 0.8) / 0.2));
     throwPivotOffset.set(0, pivotHeight, 0).applyQuaternion(body.quaternion);
     body.position.x = -throwPivotOffset.x;
@@ -602,7 +639,8 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
     if (parts.wardGroup.visible) {
       parts.wardRing.rotation.y = t * 2.4;
       parts.wardWire.rotation.y = -t * 0.9;
-      parts.wardGroup.scale.setScalar(1 + Math.sin(t * 6.0) * 0.04);
+      if (parts.baseWardY != null) parts.wardGroup.position.y = parts.baseWardY * rankScale;
+      parts.wardGroup.scale.setScalar(rankScale * (1 + Math.sin(t * 6.0) * 0.04));
       const wardFade = smoothStep(simUnit.protectionTimer / 0.45);
       parts.wardWire.material.opacity = wardFade * (0.42 + recoil * 0.4);
       parts.wardRing.position.y = -0.25 + Math.sin(t * 2.5) * 0.22;
@@ -618,6 +656,48 @@ export function updateUnit(uObj, simUnit, worldPos, time, dt, camera, slopeAngle
       parts.healCross.position.y = hpBar.position.y + (1 - Math.min(1, heal)) * 0.9 + Math.sin(t * 10) * 0.1;
       parts.healCrossMat.opacity = Math.min(1, heal * 2.5);
       if (camera) parts.healCross.quaternion.copy(camera.quaternion);
+    }
+  }
+
+  // Role mastery badges, orbiting golden motes & ground corner-pip halo
+  const showRank = !spectating && rLv >= 2;
+  if (parts.rankBadge) {
+    parts.rankBadge.visible = showRank;
+    if (showRank && camera) parts.rankBadge.quaternion.copy(camera.quaternion);
+  }
+  if (parts.rankLv2Group) {
+    const showLv2 = !spectating && rLv === 2;
+    parts.rankLv2Group.visible = showLv2;
+    if (showLv2) {
+      parts.rankLv2Group.position.y = Math.sin(t * 2.8) * 0.03;
+    }
+  }
+  if (parts.rankLv3Group) {
+    const showLv3 = !spectating && rLv >= 3;
+    parts.rankLv3Group.visible = showLv3;
+    if (showLv3) {
+      parts.rankLv3Group.position.y = Math.sin(t * 3.8) * 0.06;
+      if (parts.rankMotes) {
+        for (let i = 0; i < parts.rankMotes.length; i++) {
+          const ang = t * 3.2 + i * Math.PI;
+          const mote = parts.rankMotes[i];
+          mote.position.set(Math.cos(ang) * 0.56, 0.14 + Math.sin(t * 5.0 + i * Math.PI) * 0.08, Math.sin(ang) * 0.28);
+          mote.rotation.set(t * 2.4 + i, t * 3.1, 0);
+        }
+      }
+    }
+  }
+  if (parts.rankRing) {
+    parts.rankRing.visible = showRank;
+    if (showRank) {
+      if (uObj._rankRingLv !== rLv) {
+        uObj._rankRingLv = rLv;
+        const ringMat = rLv >= 3 ? parts.rankRingLv3Mat : parts.rankRingLv2Mat;
+        for (let i = 0; i < parts.rankRingMeshes.length; i++) {
+          parts.rankRingMeshes[i].material = ringMat;
+        }
+      }
+      parts.rankRing.rotation.y = rLv >= 3 ? t * 0.85 : t * 0.35;
     }
   }
 

@@ -1,6 +1,9 @@
 import {
   GAME_WIDTH,
+  TOP_Y,
   TEAM_SIZE,
+  MAX_METEORS,
+  METEOR_EXPLOSION_RADIUS,
   CASTLE_GUARD_COUNT,
   WALL_ARCHER_DAMAGE,
   THUNDER_RANGE,
@@ -53,6 +56,8 @@ export function getStrategyStatus(sim, side, strategyId) {
   else if (strategyId === Strategy.Repair && (side === 0 ? sim.leftTeam : sim.rightTeam).some((u) => u.alive && u.isCraftsman)) reason = '工匠已在场';
   else if (strategyId === Strategy.Repair && !sim._trollSlot(side)) reason = '没有空余出战位置';
   else if (strategyId === Strategy.RainDance && sim.weather === WeatherKind.Rain) reason = '已经在下雨了';
+  else if (strategyId === Strategy.EarthShift && sim.terrainTween) reason = '大地正在变动';
+  else if (strategyId === Strategy.SkyPunish && sim.skyStrikes[side].length > 0) reason = '陨石尚在降落';
   else if (strategyId === Strategy.Ambush && !sim._ambushSlots(side)) reason = '出战位置不足（需3个）';
   else if (sim.strategyPoints[side] < STRATEGY_COST[strategyId]) reason = `需要 ${STRATEGY_COST[strategyId]} 战术点`;
   return { canCast: !reason, cooldown, active, reason };
@@ -74,6 +79,9 @@ export function activateStrategy(sim, side, strategy, isCopied = false) {
     sim.fireWallTimer[side] = STRATEGY_DURATION[index];
     sim.fireWallTick[side] = 0.0;
   }
+
+  if (strategy === Strategy.EarthShift) castEarthShift(sim, side);
+  if (strategy === Strategy.SkyPunish) castSkyPunish(sim, side);
 
   sim.strategyPoints[side] -= STRATEGY_COST[index];
   sim.strategyTimer[side][index] = STRATEGY_DURATION[index];
@@ -135,7 +143,7 @@ export function summonTroll(sim, side) {
   const slot = sim._trollSlot(side);
   if (!slot) return false;
   const spawnX = isLeft ? 74.0 : GAME_WIDTH - 74.0;
-  sim._initializeUnit(slot, Role.Shield, isLeft, spawnX);
+  sim._initializeUnit(slot, Role.Shield, isLeft, spawnX, { applyRoleMastery: false });
   slot.isTroll = true;
   const trollHp = sim._unitMaxHp(450, side);
   slot.hp = trollHp;
@@ -156,7 +164,7 @@ export function summonCraftsman(sim, side) {
   const slot = sim._trollSlot(side);
   if (!slot) return false;
   const spawnX = sim.getCastleX(isLeft) + (isLeft ? 14.0 : -14.0);
-  sim._initializeUnit(slot, Role.Infantry, isLeft, spawnX);
+  sim._initializeUnit(slot, Role.Infantry, isLeft, spawnX, { applyRoleMastery: false });
   slot.isCraftsman = true;
   const hp = 220;
   slot.hp = hp;
@@ -214,6 +222,80 @@ export function updateFireWall(sim, side, dt) {
   if (hit > 0) sim._addPopup(cx, y - 18.0, '灼烧');
 }
 
+// 地动：己方阵地抬升，中场塌陷成深谷，敌方阵地下沉
+export function castEarthShift(sim, side) {
+  const smooth = (a, b, v) => {
+    const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const to = new Int16Array(GAME_WIDTH);
+  for (let x = 0; x < GAME_WIDTH; x++) {
+    const d = (side === 0 ? x : GAME_WIDTH - 1 - x) / (GAME_WIDTH - 1);
+    const y = 158 + 100 * smooth(0.34, 0.60, d) + 34 * Math.exp(-(((d - 0.55) / 0.07) ** 2));
+    to[x] = Math.max(150, Math.min(272, Math.round(y)));
+  }
+  sim._smoothTerrain(to);
+  const pad = 44;
+  to.fill(to[pad], 0, pad);
+  to.fill(to[GAME_WIDTH - 1 - pad], GAME_WIDTH - pad);
+  sim.terrainTween = { from: Int16Array.from(sim.terrainY), to, t: 0, dur: 1.6 };
+  sim.shakeFrames = Math.max(sim.shakeFrames, 8);
+  sim._showBanner('地动！己方占据高地，中场塌陷', 1.6);
+  sim._emit('earthquake', { phase: 'start' });
+}
+
+export function updateEarthShift(sim, dt) {
+  const q = sim.terrainTween;
+  if (!q) return;
+  q.t = Math.min(q.dur, q.t + dt);
+  const u = q.t / q.dur;
+  const k = u * u * (3 - 2 * u);
+  for (let x = 0; x < GAME_WIDTH; x++) {
+    const y = Math.round(q.from[x] + (q.to[x] - q.from[x]) * k);
+    sim.terrainY[x] = y;
+    sim.terrainBaseline[x] = y;
+  }
+  sim._syncGroundHeights();
+  sim.terrainVersion++;
+  if ((sim.animTick % 10) === 0) sim.shakeFrames = Math.max(sim.shakeFrames, 2);
+  if (q.t >= q.dur) {
+    sim.terrainTween = null;
+    sim._emit('earthquake', { phase: 'end' });
+  }
+}
+
+// 天罚：6 颗陨石陆续砸向敌阵，附带 5 秒燃烧
+export function castSkyPunish(sim, side) {
+  for (let k = 0; k < 6; k++) sim.skyStrikes[side].push({ delay: 0.3 + k * 0.45 });
+  sim._showBanner('天罚降临！', 1.4);
+}
+
+export function updateSkyStrikes(sim, side, dt) {
+  const queue = sim.skyStrikes[side];
+  if (!queue.length) return;
+  const enemy = side === 0 ? sim.rightTeam : sim.leftTeam;
+  for (let i = 0; i < queue.length; i++) queue[i].delay -= dt;
+  while (queue.length && queue[0].delay <= 0) {
+    const m = sim.meteors.find((c) => !c.active);
+    if (!m) break;
+    queue.shift();
+    const foes = enemy.filter((e) => e.alive && e.garrisonSlot < 0 && e.role !== Role.DragonRider);
+    let tx;
+    if (foes.length && sim._randUnit() < 0.75) tx = foes[sim._nextRand() % foes.length].x + (sim._randUnit() - 0.5) * 20;
+    else tx = side === 0 ? 200 + sim._randUnit() * 160 : 40 + sim._randUnit() * 160;
+    tx = Math.max(30, Math.min(370, tx));
+    const vx = (sim._randUnit() - 0.5) * 30;
+    const vy = 170 + sim._randUnit() * 30;
+    const y0 = TOP_Y - 12.0;
+    const t = (sim.terrainY[clampCol(tx)] - y0) / vy;
+    Object.assign(m, {
+      active: true, x: tx - vx * t, y: y0, vx, vy,
+      radius: METEOR_EXPLOSION_RADIUS, owner: side, burn: true,
+    });
+    sim._emit('meteor_fall', { x: tx, side });
+  }
+}
+
 export function ambushSlots(sim, side) {
   const team = side === 0 ? sim.leftTeam : sim.rightTeam;
   const slots = [];
@@ -232,7 +314,7 @@ export function summonAmbush(sim, side) {
   const lanes = [-14.0, 0.0, 14.0];
   for (let k = 0; k < 3; k++) {
     const slot = slots[k];
-    sim._initializeUnit(slot, Role.Cavalry, isLeft, spawnX);
+    sim._initializeUnit(slot, Role.Cavalry, isLeft, spawnX, { applyRoleMastery: false });
     slot.isAmbush = true;
     slot.ambushTimer = 15.0;
     slot.laneOffset = lanes[k];
@@ -379,6 +461,7 @@ export function updateStrategyPulses(sim, side, dt) {
 }
 
 export function updateStrategies(sim, dt) {
+  updateEarthShift(sim, dt);
   for (let step = 0; step < 2; step++) {
     const side = (step + (sim.animTick & 1)) & 1;
     const enemySide = 1 - side;
@@ -387,6 +470,7 @@ export function updateStrategies(sim, dt) {
     sim._addStrategyPoints(side, dt);
     sim._updateStrategyPulses(side, dt);
     sim._updateFireWall(side, dt);
+    updateSkyStrikes(sim, side, dt);
 
     if (sim.isStrategyActive(side, Strategy.Recover)) {
       sim.recoveryTick[side] -= Math.min(dt, sim.strategyTimer[side][Strategy.Recover]);
@@ -567,6 +651,12 @@ export function updateStrategies(sim, dt) {
       if (e.alive && e.garrisonSlot < 0 && e.role !== Role.DragonRider && Math.abs(e.x - GAME_WIDTH / 2) <= FIRE_WALL_RADIUS + 24) midFoes++;
     }
     score[Strategy.FireWall] = midFoes >= 3 ? 30 + 4 * midFoes : 0;
+
+    // 天罚：敌方地面部队密集
+    score[Strategy.SkyPunish] = groundFoes >= 3 ? 36 + 4 * Math.min(groundFoes, 8) : 0;
+    // 地动：接战且敌方地面兵多，地形尚未被己方改造
+    score[Strategy.EarthShift] = contact && groundFoes >= 4 && !sim.terrainTween &&
+      sim.battleTime - sim.strategyLastUsed[side][Strategy.EarthShift] > 45 ? 34 + 3 * Math.min(groundFoes, 8) : 0;
 
     const style = sim.formation[side];
     const cmdPreferred = getPreferredStrategies(sim, side);

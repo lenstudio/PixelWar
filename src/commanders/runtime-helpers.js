@@ -175,7 +175,7 @@ export function spawnFreeTrollAt(sim, side, x, hpBonus = 0) {
   const slot = sim._trollSlot(side);
   if (!slot) return null;
   const clampedX = Math.max(46, Math.min(GAME_WIDTH - 46, x));
-  sim._initializeUnit(slot, Role.Shield, isLeft, clampedX);
+  sim._initializeUnit(slot, Role.Shield, isLeft, clampedX, { applyRoleMastery: false });
   slot.isTroll = true;
   const baseHp = 450 * (1 + hpBonus);
   const trollHp = sim._unitMaxHp(baseHp, side);

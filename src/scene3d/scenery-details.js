@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   FOREST_POND,
   MOAT_BANK_Z,
+  MOAT_BACK_BANK_Z,
   MOAT_HALF_WIDTH,
   TERRAIN_HALF_Z,
   inForestClearing,
@@ -65,7 +66,7 @@ export function buildSceneryDetails(s, ctx) {
     [70, -28, 'oak', 1.05], [74, -18, 'spruce', 1.1], [71, -6, 'birch', 0.95],
     [76, 8, 'oak', 1.0],
     // Courtyard accent trees
-    [-55, -13, 'oak', 0.72], [55, -13, 'oak', 0.72], [-16.5, -12.2, 'birch', 0.65], [16.5, -12.2, 'birch', 0.65],
+    [-55, -17.8, 'oak', 0.72], [55, -17.8, 'oak', 0.72], [-16.5, -17.8, 'birch', 0.65], [16.5, -17.8, 'birch', 0.65],
   ];
   for (const [tx, tz, type, scale] of treePlacements) {
     const tree = buildVoxelTree(type);
@@ -82,7 +83,7 @@ export function buildSceneryDetails(s, ctx) {
   for (const [x1, x2, z1, z2] of [
     [-90, west, MOAT_BANK_Z, 58.5], [east, 90, MOAT_BANK_Z, 58.5],
     [west, east, MOAT_BANK_Z, far], [west, east, near, 58.5],
-    [-90, -MOAT_HALF_WIDTH, 10.5, MOAT_BANK_Z], [MOAT_HALF_WIDTH, 90, 10.5, MOAT_BANK_Z],
+    [-90, -MOAT_HALF_WIDTH, MOAT_BACK_BANK_Z, MOAT_BANK_Z], [MOAT_HALF_WIDTH, 90, MOAT_BACK_BANK_Z, MOAT_BANK_Z],
   ]) {
     const ground = makeBox(x2 - x1, terraceY, z2 - z1, s.mcMats.grassBlock);
     ground.position.set((x1 + x2) / 2, terraceY / 2, (z1 + z2) / 2);

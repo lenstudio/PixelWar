@@ -357,5 +357,90 @@ export function handleVfxEvent(vfx, type, payload = {}, sim = null) {
     slot.flashColor = colHex;
     populateRightAngleBolt(slot.coreSegs, x1 - x2, y1, z1 - z2, 0, y2, 0, 1.6, 1.2, 0.2, slot.glowSegs, 1.6);
     spawnSparks(vfx, x2, y2, z2, SPARK_COLORS.thunder, { count: 7, speed: 5, lift: 4, stretch: 3, life: 0.38 });
+  } else if (type === 'role_level_up') {
+    const isLv3 = (payload.level ?? 2) >= 3;
+    const colorHex = isLv3 ? 0xfbbf24 : 0x38bdf8;
+    const burstHex = isLv3 ? 0xfef08a : 0xe0f2fe;
+    const targets = Array.isArray(payload.promotedUnits) && payload.promotedUnits.length > 0
+      ? payload.promotedUnits.slice(0, 6)
+      : [{ x: payload.x, y: payload.y, laneOffset: payload.laneOffset }];
+    let sumX = 0;
+    let sumY = 0;
+    let sumZ = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i];
+      const ux = target.x !== undefined ? gameToWorldX(target.x) : wx;
+      const uz = laneToWorldZ(target.laneOffset ?? payload.laneOffset ?? 0);
+      const uy = target.y !== undefined ? gameToWorldY(target.y) : getGroundY(ux, uz);
+      sumX += ux;
+      sumY += uy;
+      sumZ += uz;
+      spawnWardRing(vfx, ux, uy + 0.35, uz, colorHex, isLv3 ? 6.2 : 4.5, {
+        duration: isLv3 ? 1.15 : 0.78,
+        spin: isLv3 ? 1.8 : 1.0,
+      });
+      spawnBurst(vfx, ux, uy + 1.15, uz, burstHex, isLv3 ? 20 : 12, isLv3 ? 9.5 : 6.2);
+      spawnIconParticles(vfx, ux, uy + 1.3, uz, 'enchant', isLv3 ? 12 : 7, {
+        colorHex,
+        spread: isLv3 ? 3.2 : 2.0,
+        scale: isLv3 ? 1.0 : 0.78,
+        vyBase: isLv3 ? 3.4 : 1.8,
+        duration: isLv3 ? 1.2 : 0.9,
+      });
+      if (isLv3) {
+        // Outer golden shockwave ring
+        spawnWardRing(vfx, ux, uy + 0.55, uz, 0xfef08a, 8.5, {
+          duration: 1.32,
+          spin: -1.35,
+        });
+        // Tall radiant vertical golden pillar rings
+        spawnWardRing(vfx, ux, uy + 2.0, uz, 0xfbbf24, 4.4, {
+          duration: 1.15,
+          vertical: true,
+          spin: -1.2,
+        });
+        spawnWardRing(vfx, ux, uy + 4.8, uz, 0xfef08a, 3.6, {
+          duration: 1.25,
+          vertical: true,
+          spin: 1.5,
+        });
+        spawnWardRing(vfx, ux, uy + 7.4, uz, 0xffffff, 2.6, {
+          duration: 1.0,
+          vertical: true,
+          spin: -2.0,
+        });
+        spawnSparks(vfx, ux, uy + 0.8, uz, SPARK_COLORS.critical, {
+          count: 14,
+          speed: 5.5,
+          lift: 13.5,
+          gravity: 11,
+          stretch: 3.4,
+          life: 0.82,
+          size: 1.15,
+        });
+      } else if (i === 0) {
+        spawnWardRing(vfx, ux, uy + 0.5, uz, 0xe0f2fe, 6.2, {
+          duration: 0.92,
+          spin: -0.8,
+        });
+      }
+    }
+    if (isLv3 && targets.length > 0) {
+      const cx = sumX / targets.length;
+      const cy = sumY / targets.length;
+      const cz = sumZ / targets.length;
+      // Arena-scale squad promotion shockwave & soaring golden beacon
+      spawnWardRing(vfx, cx, cy + 0.45, cz, 0xfbbf24, 13.0, {
+        duration: 1.4,
+        spin: 0.9,
+      });
+      spawnIconParticles(vfx, cx, cy + 1.8, cz, 'enchant', 16, {
+        colorHex: 0xfef08a,
+        spread: 5.5,
+        scale: 1.18,
+        vyBase: 5.6,
+        duration: 1.35,
+      });
+    }
   }
 }

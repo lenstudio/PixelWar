@@ -3,6 +3,7 @@ import {
   DOCTRINE_META,
   Posture,
   POSTURE_META,
+  ROLE_MASTERY_COLORS,
   ROLE_META,
   RunState,
   STRATEGY_META,
@@ -11,10 +12,12 @@ import { createIcon, ROLE_ICONS, STRATEGY_ICONS } from '../icons.js';
 import { renderCommanderEmblemSvg } from '../commanders.js';
 import { getCommanderCastleProfile } from '../commander-castles3d.js';
 import { getCommanderFormation } from '../commander-ai.js';
+import { getHeroSpec } from '../commanders/hero-ai.js';
 import {
   bindCommanderHudTooltip,
   COMMANDER_BY_ID,
   el,
+  getSafeRoleMasteryStatus,
   LOCK_PASSIVE_ICON,
   pulseNode,
   RECRUIT_HOTKEYS,
@@ -36,12 +39,49 @@ export function buildTopHud(ctx) {
   const bannerWrap = el('div', 'hud-banner-wrap');
   const banner = el('div', 'hud-banner', '');
   bannerWrap.appendChild(banner);
-  top.append(teams[0].root, teams[1].root, bannerWrap, fpsBadge);
 
-  return { top, teams, fpsBadge, banner };
+  const masteryPromoBanner = el('div', 'mastery-promo-banner hidden');
+  masteryPromoBanner.setAttribute('role', 'status');
+  masteryPromoBanner.setAttribute('aria-live', 'assertive');
+
+  const masteryLogWrap = el('div', 'mastery-log-wrap hud-interactive hidden');
+  const masteryLogChip = el('button', 'mastery-log-chip');
+  masteryLogChip.type = 'button';
+  masteryLogChip.setAttribute('aria-expanded', 'false');
+  masteryLogChip.append(
+    el('span', 'mastery-log-dot'),
+    el('span', 'mastery-log-label', '近期晋升'),
+  );
+  const masteryLogCount = el('span', 'mastery-log-count', '0');
+  masteryLogChip.appendChild(masteryLogCount);
+  const masteryLogPopover = el('div', 'mastery-log-popover hidden');
+  const masteryLogList = el('div', 'mastery-log-list');
+  masteryLogPopover.append(
+    el('div', 'mastery-log-popover-title', '本回合兵种晋升记录'),
+    masteryLogList,
+  );
+  masteryLogWrap.append(masteryLogChip, masteryLogPopover);
+
+  const masteryToastStack = el('div', 'mastery-toast-stack');
+  masteryToastStack.setAttribute('aria-live', 'polite');
+  top.append(teams[0].root, teams[1].root, bannerWrap, masteryPromoBanner, masteryLogWrap, masteryToastStack, fpsBadge);
+
+  return {
+    top,
+    teams,
+    fpsBadge,
+    banner,
+    masteryPromoBanner,
+    masteryLogWrap,
+    masteryLogChip,
+    masteryLogCount,
+    masteryLogPopover,
+    masteryLogList,
+    masteryToastStack,
+  };
 }
 
-function makeCommanderHudRow(sideClass, castleLabel, ctx) {
+function makeCommanderHudRow(sideClass, teamName, castleLabel, ctx) {
   const root = el('button', `commander-hud-row ${sideClass} hud-interactive hidden`);
   root.type = 'button';
   root.setAttribute('aria-label', '查看统帅介绍');
@@ -60,7 +100,9 @@ function makeCommanderHudRow(sideClass, castleLabel, ctx) {
   const passiveStatus = el('span', 'commander-passive-status', '');
   passivePill.append(lockIcon, passiveName, passiveStatus);
 
-  info.append(nameEl, castleLabel);
+  const identity = el('span', 'commander-identity');
+  identity.append(el('span', 'castle-side-label', teamName), nameEl);
+  info.append(identity, castleLabel);
   root.append(avatarFrame, info);
 
   const state = {
@@ -85,15 +127,23 @@ function makeCommanderHudRow(sideClass, castleLabel, ctx) {
     ctx.getTooltip,
     ctx.hideTooltip,
   );
-  bindCommanderHudTooltip(
-    root,
-    () => {
-      const cmd = COMMANDER_BY_ID.get(state._lastCmdId);
-      if (cmd) ctx.showProfileTooltip(cmd, root);
-    },
-    ctx.getTooltip,
-    ctx.hideTooltip,
-  );
+  const showProfileTip = () => {
+    const cmd = COMMANDER_BY_ID.get(state._lastCmdId);
+    if (cmd) ctx.showProfileTooltip(cmd, root);
+  };
+  root.addEventListener('mouseenter', showProfileTip);
+  root.addEventListener('mouseleave', ctx.hideTooltip);
+  root.addEventListener('focus', showProfileTip);
+  root.addEventListener('blur', ctx.hideTooltip);
+  root.addEventListener('click', () => {
+    ctx.hideTooltip();
+    if (state._lastCmdId) ctx.onOpenCommanderProfile?.(state._lastCmdId);
+  });
+  root.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || ctx.getTooltip().classList.contains('hidden')) return;
+    event.stopPropagation();
+    ctx.hideTooltip();
+  });
   return state;
 }
 
@@ -143,17 +193,20 @@ function makeCommanderStrip(sideClass, ctx) {
 }
 
 function makeTrainingCards(sideClass, ctx) {
-  const root = el('div', `training-strip ${sideClass}`);
+  const sideIdx = sideClass === 'left' ? 0 : 1;
+  const root = el('div', `training-strip ${sideClass} hud-interactive`);
   const cards = [];
   for (let roleIdx = 0; roleIdx < ROLE_BADGES.length; roleIdx++) {
     const def = ROLE_BADGES[roleIdx];
     const card = el(sideClass === 'left' ? 'button' : 'div', `training-card ${def.cls} idle`);
+    card.dataset.masteryLevel = '1';
     if (sideClass === 'left') {
       card.type = 'button';
-      card.disabled = true;
+      card.setAttribute('aria-disabled', 'true');
+    } else {
+      card.tabIndex = 0;
     }
-    setTitle(card, `${def.title} · 在场数量与训练进度`);
-    card.setAttribute('aria-label', def.title);
+    card.setAttribute('aria-label', `${def.title} · 查看当前等级数据与技能`);
 
     const top = el('div', 'training-card-top');
     const roleWrap = el('span', 'training-role-wrap');
@@ -172,18 +225,34 @@ function makeTrainingCards(sideClass, ctx) {
         }
       });
     }
+    const showTip = () => ctx.showRoleMasteryTooltip?.(sideIdx, def.role, card, true);
+    const hideTip = () => ctx.hideTooltip?.();
+    card.addEventListener('mouseenter', showTip);
+    card.addEventListener('mouseleave', hideTip);
+    card.addEventListener('focus', showTip);
+    card.addEventListener('blur', hideTip);
+
     const state = el('span', 'training-state', '待命');
     const count = el('b', 'role-count', '0');
+    const lvBadge = el('span', 'role-lv-badge lv-1', 'Lv.1');
     const command = el('span', 'hud-role-order', '待机');
     top.append(roleWrap, count);
+
+    const expTrack = el('div', 'role-exp-track');
+    const expFill = el('div', 'role-exp-fill');
+    expTrack.appendChild(expFill);
 
     const track = el('div', 'training-track');
     const fill = el('div', 'training-fill');
     track.appendChild(fill);
 
-    card.append(top, command, state, track);
+    const masteryRow = el('div', 'unit-mastery-row');
+    masteryRow.append(lvBadge, expTrack);
+    const orders = el('div', 'unit-order-row');
+    orders.append(command, state);
+    card.append(top, masteryRow, orders, track);
     root.appendChild(card);
-    cards.push({ role: def.role, title: def.title, card, command, state, fill, count });
+    cards.push({ role: def.role, title: def.title, card, lvBadge, command, state, expFill, fill, count, lastMasteryLevel: 1 });
   }
   return { root, cards };
 }
@@ -196,7 +265,7 @@ function makeTeamPanel(side, ctx) {
   const label = el('span', 'team-label');
   const level = el('small', 'castle-level', 'Lv.1');
   const name = el('span', 'team-name', '堡垒');
-  label.append(name);
+  label.append(name, level);
   const health = el('div', 'castle-health');
   const hp = el('span', 'hp-wrap');
   const hpText = el('strong', 'hp-text');
@@ -209,10 +278,8 @@ function makeTeamPanel(side, ctx) {
   const healthLine = el('div', 'castle-health-line');
   healthLine.append(el('span', 'castle-health-label', '城防'), hp);
   health.append(healthLine, track);
-  const commanderHud = makeCommanderHudRow(side, label, ctx);
-  const badge = el('div', 'castle-heading-badge');
-  badge.append(el('span', 'castle-side-label', teamName), level);
-  heading.append(commanderHud.root, badge);
+  const commanderHud = makeCommanderHudRow(side, teamName, label, ctx);
+  heading.append(commanderHud.root);
 
   const castRoot = el('button', 'commander-cast hud-interactive');
   castRoot.type = 'button';
@@ -244,11 +311,45 @@ function makeTeamPanel(side, ctx) {
   const tactics = el('div', 'castle-tactics');
   tactics.setAttribute('role', 'group');
   tactics.setAttribute('aria-label', '战术详情');
-  tactics.append(commander.root, commanderHud.passivePill, castRoot, commander.strategies);
+  const orders = el('div', 'castle-orders');
+  orders.append(commander.root, commander.strategies);
+  const skills = el('div', 'castle-skills');
+  skills.append(commanderHud.passivePill, castRoot);
+  tactics.append(orders, skills);
   const field = el('div', 'castle-forces');
   field.append(stats, training.root);
-  root.append(heading, health, field, tactics);
-  return { root, name, level, hpText, hpMax, fill, trail, values, commanderHud, cast, commander, training };
+
+  const heroRoot = el('div', `hero-field-bar ${side}`);
+  const heroHead = el('div', 'hero-field-head');
+  const heroBadge = el('span', 'hero-field-badge', '待命');
+  const heroName = el('strong', 'hero-field-name', '统帅');
+  const heroRole = el('span', 'hero-field-role', '');
+  const heroTimer = el('span', 'hero-field-timer', '');
+  const heroHpText = el('span', 'hero-field-hp', '');
+  heroHead.append(heroBadge, heroName, heroRole, heroTimer, heroHpText);
+  const heroTrack = el('div', 'hero-field-track');
+  const heroFill = el('div', 'hero-field-fill');
+  heroTrack.appendChild(heroFill);
+  const heroSkill = el('div', 'hero-field-skill');
+  const heroSkillName = el('span', 'hero-field-skill-name', '战场技');
+  const heroSkillStatus = el('span', 'hero-field-skill-status', '');
+  heroSkill.append(heroSkillName, heroSkillStatus);
+  heroRoot.append(heroHead, heroTrack, heroSkill);
+  const heroField = {
+    root: heroRoot,
+    badge: heroBadge,
+    name: heroName,
+    role: heroRole,
+    timer: heroTimer,
+    hpText: heroHpText,
+    fill: heroFill,
+    skill: heroSkill,
+    skillName: heroSkillName,
+    skillStatus: heroSkillStatus,
+  };
+
+  root.append(heading, health, heroRoot, field, tactics);
+  return { root, name, level, hpText, hpMax, fill, trail, values, commanderHud, cast, commander, training, heroField };
 }
 
 export function showCastleHit(reduceMotion, panel, side) {
@@ -433,7 +534,7 @@ export function updateCommanderHud(panel, sim, side, renderPortrait) {
   }
 }
 
-export function updateTrainingCards(cards, sim, side) {
+export function updateTrainingCards(cards, sim, side, reduceMotion, sameRound) {
   if (!cards) return;
   const orders = sim.training?.[side];
   const queue = sim.recruitQueue?.[side];
@@ -442,13 +543,24 @@ export function updateTrainingCards(cards, sim, side) {
   for (let i = 0; i < cards.length; i++) {
     const entry = cards[i];
     const role = entry.role;
+    const mastery = getSafeRoleMasteryStatus(sim, side, role);
+    const lv = mastery.level || 1;
+    if (entry.card.dataset.masteryLevel !== String(lv)) {
+      entry.card.dataset.masteryLevel = String(lv);
+    }
+    setText(entry.lvBadge, `Lv.${lv}`);
+    setClassName(entry.lvBadge, `role-lv-badge lv-${lv}`);
+    setWidth(entry.expFill, mastery.isMax ? 100 : Math.max(0, Math.min(100, (mastery.progress || 0) * 100)));
+    if (sameRound && lv > (entry.lastMasteryLevel ?? 1) && reduceMotion) {
+      pulseNode(reduceMotion, entry.card, ROLE_MASTERY_COLORS[lv] || '#38bdf8', 1.12);
+    }
+    entry.lastMasteryLevel = lv;
+
     const posture = sim.getRolePosture(side, role);
     const command = ROLE_ORDER_LABELS[posture];
     if (entry.command.dataset.posture !== String(posture)) {
       entry.command.dataset.posture = posture;
       setText(entry.command, command);
-      setTitle(entry.card, `${entry.title} · ${command} · 在场数量与训练进度`);
-      entry.card.setAttribute('aria-label', `${entry.title}：${command}`);
     }
     const order = orders?.[role];
     const total = Math.max(0.1, ROLE_META[role]?.trainingTime ?? 1.0);
@@ -482,6 +594,9 @@ export function updateTrainingCards(cards, sim, side) {
         setText(entry.state, '待命');
       }
     }
+    const progress = mastery.isMax ? '已满级' : `已训练 ${mastery.produced}/${mastery.nextThreshold}，还差 ${mastery.remaining} 名晋升`;
+    const label = `${entry.title} ${entry.count.textContent} 名，Lv.${lv}，${progress}，${command}，${entry.state.textContent}`;
+    if (entry.card.getAttribute('aria-label') !== label) entry.card.setAttribute('aria-label', label);
   }
 }
 
@@ -529,6 +644,61 @@ export function updateTeamPanels(teams, sim, roleCounts, generation, sameRound, 
       setText(entry.count, String(n));
       entry.card.classList.toggle('empty', !n);
     }
-    updateTrainingCards(panel.training.cards, sim, side);
+    updateTrainingCards(panel.training.cards, sim, side, reduceMotion, sameRound);
+    const hf = panel.heroField;
+    if (hf) {
+      const hero = sim.commanderState?.[side]?.hero;
+      const visible = Boolean(hero && hero.id);
+      hf.root.classList.toggle('hidden', !visible);
+      if (visible) {
+        const hpVal = Math.max(0, Math.round(hero.hp ?? 0));
+        const maxVal = Math.max(1, Math.round(hero.maxHp ?? 1));
+        const hpPct = Math.min(100, (hpVal * 100) / maxVal);
+        const recovering = hero.phase === 'perched' && (hero.cooldown ?? 0) > 0;
+        let statusText = '亲征中';
+        let timerText = '驻场';
+        let hpText = `${hpVal}/${maxVal}`;
+        let fillPct = hpPct;
+        if (recovering) {
+          statusText = '休整中';
+          timerText = `冷却 ${Math.max(0, hero.cooldown).toFixed(1)}s`;
+          hpText = `回血 ${hpVal}/${maxVal}`;
+        } else if (hero.phase === 'perched') {
+          statusText = '城头待命';
+          timerText = '待出击';
+          hpText = `${maxVal}/${maxVal}`;
+          fillPct = 100;
+        } else if (hero.phase === 'entering') {
+          statusText = '降临中';
+          timerText = '出击中';
+          hpText = `${maxVal}/${maxVal}`;
+          fillPct = 100;
+        } else if (hero.phase === 'returning') {
+          statusText = '回城中';
+          timerText = '';
+        } else if (hero.unyieldingTimer > 0) statusText = hero.id === 'barton' ? '老爹不退' : '不屈狂热';
+        else if (hero.chargeActive) statusText = '破阵冲锋';
+        else if (hero.id === 'jack' && hero.diceValue > 0) statusText = `命运骰·${hero.diceValue}`;
+        else if (hero.entryArmorTimer > 0) statusText = '护体减伤';
+        hf.root.classList.toggle('is-unyielding', hero.unyieldingTimer > 0);
+        hf.root.classList.toggle('is-entering', hero.phase === 'entering');
+        hf.root.classList.toggle('is-recovering', recovering);
+        hf.root.classList.toggle('is-low', hero.phase === 'active' && hpPct <= 30);
+        setText(hf.badge, statusText);
+        setText(hf.name, sim.getCommanderName?.(side) || hero.id || '统帅');
+        const heroSpec = getHeroSpec(hero.id);
+        const roleLabel = ROLE_META[heroSpec?.roleProxy]?.nameZh || '';
+        hf.role.classList.toggle('hidden', !roleLabel);
+        setText(hf.role, roleLabel);
+        setText(hf.timer, timerText);
+        setText(hf.hpText, hpText);
+        setWidth(hf.fill, fillPct);
+        const sName = panel.cast?.skill?.textContent || '';
+        const sStatus = panel.cast?.status?.textContent || '';
+        hf.skill.classList.toggle('hidden', !sName);
+        setText(hf.skillName, sName ? `战场技 · ${sName}` : '');
+        setText(hf.skillStatus, sStatus);
+      }
+    }
   }
 }
